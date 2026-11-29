@@ -1247,7 +1247,9 @@ const DjQueue = memo(function DjQueue({
     <div
       data-dj-queue
       className={cn(
-        "relative flex max-h-[30rem] min-w-0 flex-col rounded-2xl bg-card/60 p-4",
+        // Beside the decks (wide) the queue fills its quarter column's full height; stacked
+        // (narrow) it keeps the old 30rem cap and the page scrolls.
+        "relative flex max-h-[30rem] min-h-0 min-w-0 flex-1 flex-col rounded-2xl bg-card/60 p-4 @3xl/djmode:max-h-none",
         fileDropHover && "ring-2 ring-primary",
       )}
     >
@@ -1848,7 +1850,28 @@ export function DJMode({ session, playerController, onClose }: DJModeProps) {
       </header>
 
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto p-4">
-        <div className="flex min-h-0 flex-col gap-4 @3xl/djmode:flex-row">
+        {/* Wide layout: the queue as its own leftmost quarter beside the decks, decks + mixer
+            taking the right three quarters — in Split Mode that room is the extra space the
+            DJ half gained, since the half itself is 3/4 of the window. Narrow: queue stacks
+            last, under the decks. */}
+        <div className="flex min-h-0 flex-col gap-4 @3xl/djmode:min-h-full @3xl/djmode:flex-row">
+          {/* The queue: its own leftmost quarter beside the decks, full height when wide. */}
+          <div className="order-last flex min-h-0 min-w-0 flex-1 @3xl/djmode:order-first @3xl/djmode:w-1/4 @3xl/djmode:flex-none @3xl/djmode:shrink-0">
+            <DjQueue
+              deckAId={deckA?.id ?? null}
+              deckBId={deckB?.id ?? null}
+              playing={session.status === "playing"}
+              scrollRef={scrollRef}
+              onLoadA={loadOnDeckA}
+              onLoadB={loadOnDeckB}
+              onDragTarget={setDragTarget}
+              onAddLocalFiles={handleAddLocalFiles}
+              onDropFiles={handleDropFiles}
+            />
+          </div>
+
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4">
+            <div className="flex min-h-0 flex-col gap-4 @3xl/djmode:flex-row">
           <Deck
             side="A"
             track={deckA}
@@ -1918,12 +1941,10 @@ export function DJMode({ session, playerController, onClose }: DJModeProps) {
             tempo={djTempo.tempoView("B")}
             tempoActions={djTempo.tempoActions("B")}
           />
-        </div>
+            </div>
 
-        {/* The mixer takes a third, the queue two thirds — the queue is the panel you read and
-            drag from most, so it gets the extra quarter of space; they stack when narrow. */}
-        <div className="mt-4 grid items-stretch gap-4 @3xl/djmode:grid-cols-[1fr_2fr]">
-          <div className="min-w-0 rounded-2xl bg-card/60 p-5">
+            {/* The mixer sits under the decks, full width of the right three quarters. */}
+            <div className="min-w-0 rounded-2xl bg-card/60 p-5">
             <div className="mb-3 flex items-start justify-between gap-3">
               <div>
                 <div className="text-xs font-bold tracking-widest">MIXER</div>
@@ -2000,19 +2021,8 @@ export function DJMode({ session, playerController, onClose }: DJModeProps) {
             {!deckB && (
               <p className="mt-2 text-[10px] text-muted-foreground">Load a track on Deck B to enable MIX A → B.</p>
             )}
+            </div>
           </div>
-
-          <DjQueue
-            deckAId={deckA?.id ?? null}
-            deckBId={deckB?.id ?? null}
-            playing={session.status === "playing"}
-            scrollRef={scrollRef}
-            onLoadA={loadOnDeckA}
-            onLoadB={loadOnDeckB}
-            onDragTarget={setDragTarget}
-            onAddLocalFiles={handleAddLocalFiles}
-            onDropFiles={handleDropFiles}
-          />
         </div>
       </div>
     </div>
