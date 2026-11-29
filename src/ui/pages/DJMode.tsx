@@ -1266,18 +1266,13 @@ const DjQueue = memo(function DjQueue({
           DROP TO ADD TO QUEUE
         </div>
       )}
-      <div className="mb-3 flex shrink-0 items-center justify-between gap-3">
-        <div>
-          <div className="text-xs font-bold tracking-widest">
-            {view === "queue" ? "QUEUE" : "HISTORY"}
-          </div>
-          <div className="text-[10px] text-muted-foreground">
-            {view === "queue"
-              ? "Drag a track onto a deck, or press A / B to load it. Drop audio files from your PC here."
-              : "Songs this queue has already played, newest first. Drag one back onto a deck."}
-          </div>
+      {/* flex-wrap so every control stays inside the panel even when the queue is a narrow
+          quarter column: the buttons wrap to a second line instead of overflowing the card. */}
+      <div className="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2">
+        <div className="text-xs font-bold tracking-widest">
+          {view === "queue" ? "QUEUE" : "HISTORY"}
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <div
             role="tablist"
             aria-label="Queue or history"
@@ -1951,8 +1946,10 @@ export function DJMode({ session, playerController, onClose }: DJModeProps) {
           />
             </div>
 
-            {/* The mixer sits under the decks, full width of the right three quarters. */}
-            <div className="min-w-0 rounded-2xl bg-card/60 p-5">
+            {/* The mixer sits under the decks. Wide: the same two-thirds share it had when it
+                sat beside the queue in the old bottom grid, centered in the right column.
+                Narrow: full width, as before. */}
+            <div className="min-w-0 rounded-2xl bg-card/60 p-5 @3xl/djmode:mx-auto @3xl/djmode:w-2/3">
             <div className="mb-3 flex items-start justify-between gap-3">
               <div>
                 <div className="text-xs font-bold tracking-widest">MIXER</div>
