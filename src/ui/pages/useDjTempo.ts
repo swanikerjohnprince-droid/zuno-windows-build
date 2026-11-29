@@ -30,6 +30,7 @@ import {
   heardBpm,
   keyRelation,
   keyShiftBetween,
+  keyShiftOf,
   parseBpmOverrides,
   parseKeyShift,
   parseKeylock,
@@ -252,13 +253,14 @@ export function useDjTempo({
       return [...DEFAULT_KEYLOCK];
     }
   });
-  // Key shift per deck, in semitones, remembered across sessions: with keylock on it moves only
-  // the pitch; with keylock off it rides the resampler with the tempo, like a turntable.
-  const [keyShift, setKeyShift] = useState<[number, number]>(() => {
+  // Key shift per *track*, in semitones, remembered across sessions — like the fader, a mix
+  // promotes Deck B to Deck A and the track keeps the key it was shifted to, so the deck it lands
+  // on sounds (and reports) the same shift. The engine moves pitch only; the tempo never follows it.
+  const [keyShiftByTrack, setKeyShiftByTrack] = useState<Record<string, number>>(() => {
     try {
       return parseKeyShift(window.localStorage.getItem(KEY_SHIFT_STORAGE_KEY));
     } catch {
-      return [...DEFAULT_KEY_SHIFT];
+      return { ...DEFAULT_KEY_SHIFT };
     }
   });
   const tapsRef = useRef<{ A: number[]; B: number[] }>({ A: [], B: [] });
@@ -266,7 +268,8 @@ export function useDjTempo({
   /** What the engine has last been told, readable from callbacks that outlive a render. */
   const temposRef = useRef<[number, number]>([1, 1]);
   const keylockRef = useRef<[boolean, boolean]>(keylock);
-  const keyShiftRef = useRef<[number, number]>(keyShift);
+  const keyShiftRef = useRef<Record<string, number>>(keyShiftByTrack);
+  const deckIdsRef = useRef<[string | null, string | null]>([deckA?.id ?? null, deckB?.id ?? null]);
   const deckBRateRef = useRef(1);
 
   // --- tempo: what is heard, per deck ----------------------------------------------------------
@@ -294,8 +297,12 @@ export function useDjTempo({
   });
 
   useEffect(() => {
-    keyShiftRef.current = keyShift;
+    keyShiftRef.current = keyShiftByTrack;
   });
+
+  useEffect(() => {
+    deckIdsRef.current = [deckA?.id ?? null, deckB?.id ?? null];
+  }, [deckA?.id, deckB?.id]);
 
   // The single path that sends the faders, the keylock switches and the key shifts to the engine.
   const reapplyTempos = useCallback(() => {
@@ -310,9 +317,14 @@ export function useDjTempo({
     void playerController.setDjDeckKeylock(keylockRef.current[0], keylockRef.current[1]).catch((error: unknown) => {
       logInternalError("useDjTempo could not set the deck keylock", error);
     });
-    void playerController.setDjDeckKeyShift(keyShiftRef.current[0], keyShiftRef.current[1]).catch((error: unknown) => {
-      logInternalError("useDjTempo could not set the deck key shift", error);
-    });
+    // The shift is per track, so what is sent is the shift of the track on each slot right now:
+    // after a mix the promoted track's shift is what the active slot must carry.
+    const [activeId, standbyId] = deckIdsRef.current;
+    void playerController
+      .setDjDeckKeyShift(keyShiftOf(keyShiftRef.current, activeId), keyShiftOf(keyShiftRef.current, standbyId))
+      .catch((error: unknown) => {
+        logInternalError("useDjTempo could not set the deck key shift", error);
+      });
   }, [playerController]);
 
   // Tell the engine on every change that can matter. Also when a deck starts playing: that is
@@ -320,7 +332,7 @@ export function useDjTempo({
   useEffect(() => {
     reapplyTempos();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pctA, pctB, keylock, keyShift, deckA?.id, deckB?.id, deckAPlaying, deckBPlaying, reapplyTempos]);
+  }, [pctA, pctB, keylock, keyShiftByTrack, deckA?.id, deckB?.id, deckAPlaying, deckBPlaying, reapplyTempos]);
 
   // The engine resets a deck's tempo when a track loads onto it, and the fader here is remembered
   // per track, so a track that is no longer on a deck must not keep a stale position: loading it
@@ -368,11 +380,11 @@ export function useDjTempo({
 
   useEffect(() => {
     try {
-      window.localStorage.setItem(KEY_SHIFT_STORAGE_KEY, serializeKeyShift(keyShift));
+      window.localStorage.setItem(KEY_SHIFT_STORAGE_KEY, serializeKeyShift(keyShiftByTrack));
     } catch {
       // Private mode: the shifts just do not outlive the session.
     }
-  }, [keyShift]);
+  }, [keyShiftByTrack]);
 
   useEffect(() => () => {
     window.clearTimeout(noticeTimers.current.A);
@@ -409,13 +421,11 @@ export function useDjTempo({
    * engine shift moves pitch only and the tempo stays put.
    */
   const selectKey = (side: "A" | "B", label: string | null) => {
+    const track = side === "A" ? deckA : deckB;
+    if (!track) return;
     const measured = (side === "A" ? waveformA : waveformB).key;
     const shift = label === null || measured === null ? 0 : keyShiftBetween(measured, label) ?? 0;
-    setKeyShift((current) => {
-      const next: [number, number] = [current[0], current[1]];
-      next[side === "A" ? 0 : 1] = clampKeyShift(shift);
-      return next;
-    });
+    setKeyShiftByTrack((current) => ({ ...current, [track.id]: clampKeyShift(shift) }));
   };
 
   /** The key actually sounding on a deck: the measured one moved by that deck's shift. */
@@ -488,7 +498,7 @@ export function useDjTempo({
     const analysis = isA ? waveformA : waveformB;
     const own = isA ? bpmA : bpmB;
     const otherHeard = isA ? heardB : heardA;
-    const shift = isA ? keyShift[0] : keyShift[1];
+    const shift = keyShiftOf(keyShiftByTrack, (isA ? deckA : deckB)?.id ?? null);
     return {
       bpm: own,
       confidence: analysis.bpmConfidence,
@@ -542,8 +552,8 @@ export function useDjTempo({
     return { firstBeatSec: analysis.firstBeatSec, bpm: inUse, durationSec: analysis.durationSec };
   };
 
-  const effectiveKeyA = effectiveKeyOf(waveformA, keyShift[0]);
-  const effectiveKeyB = effectiveKeyOf(waveformB, keyShift[1]);
+  const effectiveKeyA = effectiveKeyOf(waveformA, keyShiftOf(keyShiftByTrack, deckA?.id ?? null));
+  const effectiveKeyB = effectiveKeyOf(waveformB, keyShiftOf(keyShiftByTrack, deckB?.id ?? null));
   const keyRelationAB =
     effectiveKeyA !== null && effectiveKeyB !== null ? keyRelation(effectiveKeyA, effectiveKeyB) : null;
 

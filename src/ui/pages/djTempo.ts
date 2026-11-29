@@ -199,30 +199,44 @@ export const MIN_KEY_SHIFT = -12;
 export const MAX_KEY_SHIFT = 12;
 
 /** No shift unless one was set — a key change is always a deliberate move. */
-export const DEFAULT_KEY_SHIFT: [number, number] = [0, 0];
+export const DEFAULT_KEY_SHIFT: Record<string, number> = {};
 export const KEY_SHIFT_STORAGE_KEY = "zuno.dj.keyShift";
 
 export function clampKeyShift(shift: number): number {
   return Math.max(MIN_KEY_SHIFT, Math.min(MAX_KEY_SHIFT, Math.round(shift)));
 }
 
-/** Reads the saved per-deck key shifts; anything unreadable leaves both at zero. */
-export function parseKeyShift(raw: string | null): [number, number] {
-  if (!raw) return [...DEFAULT_KEY_SHIFT];
+/**
+ * The key shift of the track `trackId`, in semitones: a key change is a property of the *track*,
+ * like the tempo fader — a mix promotes Deck B to Deck A and the track keeps the key it was
+ * shifted to, so the deck it lands on must sound (and report) that same shift.
+ */
+export function keyShiftOf(shifts: Record<string, number>, trackId: string | null): number {
+  return trackId === null ? 0 : (shifts[trackId] ?? 0);
+}
+
+const MAX_SAVED_KEY_SHIFTS = 500;
+
+/** Reads the saved per-track key shifts, ignoring anything that is not a plausible semitone shift. */
+export function parseKeyShift(raw: string | null): Record<string, number> {
+  if (!raw) return { ...DEFAULT_KEY_SHIFT };
   try {
     const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return [...DEFAULT_KEY_SHIFT];
-    const shifts = parsed as Record<string, unknown>;
-    const a = typeof shifts.A === "number" && Number.isFinite(shifts.A) ? clampKeyShift(shifts.A) : 0;
-    const b = typeof shifts.B === "number" && Number.isFinite(shifts.B) ? clampKeyShift(shifts.B) : 0;
-    return [a, b];
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
+    const result: Record<string, number> = {};
+    for (const [id, value] of Object.entries(parsed)) {
+      if (typeof value === "number" && Number.isFinite(value)) result[id] = clampKeyShift(value);
+    }
+    return result;
   } catch {
-    return [...DEFAULT_KEY_SHIFT];
+    return {};
   }
 }
 
-export function serializeKeyShift(keyShift: [number, number]): string {
-  return JSON.stringify({ A: keyShift[0], B: keyShift[1] });
+/** Keeps the most recently set shifts: insertion order is recency, and the list is bounded. */
+export function serializeKeyShift(keyShift: Record<string, number>): string {
+  const entries = Object.entries(keyShift).slice(-MAX_SAVED_KEY_SHIFTS);
+  return JSON.stringify(Object.fromEntries(entries));
 }
 
 /**

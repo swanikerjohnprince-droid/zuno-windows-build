@@ -950,8 +950,12 @@ impl Engine {
                 deck.stretch = Some(control);
                 deck.sink.pause();
                 deck.sink.set_volume(volume);
-                // A freshly loaded track starts at its own speed; the frontend re-sends the fader.
+                // A freshly loaded track starts at its own speed and unshifted; the frontend
+                // re-sends the fader and the new track's own key shift. Without the reset a deck
+                // would keep sounding the previous track's shift until that re-send lands — or
+                // forever, if it never does.
                 deck.tempo = 1.0;
+                deck.key_shift = 0.0;
                 deck.apply_speed(rate);
                 deck.track_id = Some(track_id);
                 deck.duration_sec = duration;

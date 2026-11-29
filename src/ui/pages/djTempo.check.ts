@@ -23,6 +23,7 @@ import {
   heardBpm,
   keyRelation,
   keyShiftBetween,
+  keyShiftOf,
   parseBpmOverrides,
   parseCamelot,
   parseKeyShift,
@@ -192,13 +193,16 @@ check(keyRelation("8B", "nope") === null, "a malformed label has no relation");
 
 // --- saved key shifts ---------------------------------------------------------------------------
 check(KEY_SHIFT_STORAGE_KEY === "zuno.dj.keyShift", "the key shifts have their own storage key");
-check(parseKeyShift(null).every((s) => s === 0), "nothing saved means no shift");
-check(parseKeyShift("not json").every((s) => s === 0), "corrupt storage is ignored, not thrown");
-check(parseKeyShift('{"A":99,"B":-99}')[0] === 12 && parseKeyShift('{"A":99,"B":-99}')[1] === -12, "shifts clamp to one octave");
-const shifts = parseKeyShift('{"A":-3,"B":7}');
-check(shifts[0] === -3 && shifts[1] === 7, "each deck's shift is read on its own");
-const shiftRoundTrip = parseKeyShift(serializeKeyShift([-3, 7]));
-check(shiftRoundTrip[0] === -3 && shiftRoundTrip[1] === 7, "the shifts survive a save and a load");
+check(Object.keys(parseKeyShift(null)).length === 0, "nothing saved means no shift");
+check(Object.keys(parseKeyShift("not json")).length === 0, "corrupt storage is ignored, not thrown");
+check(Object.keys(parseKeyShift("[1,2]")).length === 0, "an array is not a shift map");
+const clampedShifts = parseKeyShift('{"t1":99,"t2":-99}');
+check(clampedShifts.t1 === 12 && clampedShifts.t2 === -12, "shifts clamp to one octave");
+const shifts = parseKeyShift('{"t1":-3,"t2":7}');
+check(shifts.t1 === -3 && shifts.t2 === 7, "each track's shift is read on its own");
+const shiftRoundTrip = parseKeyShift(serializeKeyShift({ t1: -3, t2: 7 }));
+check(shiftRoundTrip.t1 === -3 && shiftRoundTrip.t2 === 7, "the shifts survive a save and a load");
+check(keyShiftOf({ t1: 5 }, "t1") === 5 && keyShiftOf({ t1: 5 }, "t2") === 0 && keyShiftOf({}, null) === 0, "a track reads its own shift, unknown tracks read zero");
 check(clampKeyShift(4.6) === 5, "fractional shifts round to whole semitones");
 
 const wheelB = camelotWheelFrom("8B");
