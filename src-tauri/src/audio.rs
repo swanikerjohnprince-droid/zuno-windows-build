@@ -57,6 +57,10 @@ const MAX_TEMPO: f32 = 2.0;
 const KEYLOCK_MIN_TEMPO: f32 = 0.1;
 const KEYLOCK_MAX_TEMPO: f32 = 1.9;
 
+/// How far a deck's key shift may move the pitch, in semitones: one octave either way.
+const MIN_KEY_SHIFT: f32 = -12.0;
+const MAX_KEY_SHIFT: f32 = 12.0;
+
 const DEFAULT_DEVICE_POLL: Duration = Duration::from_secs(1);
 
 /// How long a decoder read waits for bytes that have not landed yet before giving up.
@@ -233,6 +237,13 @@ struct Deck {
     keylock: bool,
     /// Handle to the loaded track's `Keylock` stage; `None` until one is loaded.
     stretch: Option<Arc<KeylockControl>>,
+    /// Key shift in semitones (+ = sharper), applied on top of the tempo fader. Lives on the deck
+    /// like the fader, so it survives a transition with the track.
+    key_shift: f32,
+    /// Total chain speed last pushed by `apply_speed` (track seconds per output second). What
+    /// `speed_of` reports to `Seek`, so a seek lands where the track position says regardless of
+    /// how the speed is split between the sink and the `Keylock` stage.
+    chain_speed: f32,
 }
 
 impl Deck {
@@ -245,6 +256,8 @@ impl Deck {
         self.position = None;
         self.keylock = false;
         self.stretch = None;
+        self.key_shift = 0.0;
+        self.chain_speed = 1.0;
     }
 
     /// Seconds into the track, whatever the playback speed.
@@ -260,21 +273,30 @@ impl Deck {
         self.health.as_ref().is_none_or(|probe| probe())
     }
 
-    /// Pushes the deck's tempo fader (and keylock switch) into the chain.
+    /// Pushes the deck's tempo fader, keylock switch and key shift into the chain.
     ///
-    /// With keylock on and the tempo inside the stretch range, the sink is told only the global
-    /// rate and the `Keylock` stage consumes the recording at `tempo`, holding the pitch; outside
-    /// that range — or with keylock off — the sink is told `rate * tempo` and rodio resamples,
-    /// pitch included, like a turntable.
+    /// The key shift moves the pitch by 2^(shift/12). With keylock on and the *effective* stretch
+    /// tempo (`tempo / pitch`) inside the stretch range, the sink resamples at `rate * pitch` and
+    /// the `Keylock` stage consumes the recording at `tempo / pitch`: the chain still advances
+    /// `rate * tempo` per output second and only the pitch moves. Outside that range — or with
+    /// keylock off — the sink is told `rate * tempo * pitch` and rodio resamples, pitch coupled to
+    /// tempo, like a turntable.
     fn apply_speed(&mut self, rate: f32) {
+        let pitch = 2f32.powf(self.key_shift / 12.0);
+        let stretch_tempo = self.tempo / pitch;
         let stretching = self.keylock
             && self.stretch.is_some()
-            && (KEYLOCK_MIN_TEMPO..=KEYLOCK_MAX_TEMPO).contains(&self.tempo);
+            && (KEYLOCK_MIN_TEMPO..=KEYLOCK_MAX_TEMPO).contains(&stretch_tempo);
+        let control_tempo = if stretching { stretch_tempo } else { 1.0 };
         if let Some(control) = &self.stretch {
-            control.set_tempo(if stretching { self.tempo } else { 1.0 });
+            control.set_tempo(control_tempo);
         }
-        let sink_speed = if stretching { rate } else { rate * self.tempo };
-        self.sink.set_speed(sink_speed.clamp(MIN_SPEED, MAX_SPEED));
+        let sink_speed = if stretching { rate * pitch } else { rate * self.tempo * pitch };
+        let sink_speed = sink_speed.clamp(MIN_SPEED, MAX_SPEED);
+        self.sink.set_speed(sink_speed);
+        // Rodio's seek multiplies by the sink speed and the `Keylock` stage by its control
+        // tempo, so their product is the chain speed a track position has to be divided by.
+        self.chain_speed = (sink_speed * control_tempo).clamp(MIN_SPEED, MAX_SPEED);
     }
 }
 
@@ -350,6 +372,13 @@ pub(crate) enum Command {
     SetDeckKeylock {
         active_keylock: bool,
         standby_keylock: bool,
+    },
+    /// Sets each deck's key shift in semitones (+ = sharper), clamped to one octave. With keylock
+    /// on it moves only the pitch and leaves the tempo alone; with keylock off pitch and tempo
+    /// move together, like a turntable.
+    SetDeckKeyShift {
+        active_shift: f32,
+        standby_shift: f32,
     },
     /// Whether `track_id` is sitting decoded on the standby deck.
     HasStandby {
@@ -773,6 +802,8 @@ fn run(
             keylock: false,
             stretch: None,
             position: None,
+            key_shift: 0.0,
+            chain_speed: 1.0,
         },
         Deck {
             sink: Player::connect_new(stream.mixer()),
@@ -783,6 +814,8 @@ fn run(
             keylock: false,
             stretch: None,
             position: None,
+            key_shift: 0.0,
+            chain_speed: 1.0,
         },
     ];
     for deck in &decks {
@@ -1092,6 +1125,14 @@ impl Engine {
                 self.decks[active].apply_speed(self.rate);
                 self.decks[standby].apply_speed(self.rate);
             }
+            Command::SetDeckKeyShift { active_shift, standby_shift } => {
+                let standby = self.standby();
+                let active = self.active;
+                self.decks[active].key_shift = active_shift.clamp(MIN_KEY_SHIFT, MAX_KEY_SHIFT);
+                self.decks[standby].key_shift = standby_shift.clamp(MIN_KEY_SHIFT, MAX_KEY_SHIFT);
+                self.decks[active].apply_speed(self.rate);
+                self.decks[standby].apply_speed(self.rate);
+            }
             Command::HasStandby { track_id, reply } => {
                 let standby = self.standby();
                 let matched = self.decks[standby].track_id.as_deref() == Some(track_id.as_str());
@@ -1154,6 +1195,8 @@ impl Engine {
                 keylock: false,
                 stretch: None,
                 position: None,
+                key_shift: 0.0,
+                chain_speed: 1.0,
             },
             Deck {
                 sink: Player::connect_new(stream.mixer()),
@@ -1164,6 +1207,8 @@ impl Engine {
                 keylock: false,
                 stretch: None,
                 position: None,
+                key_shift: 0.0,
+                chain_speed: 1.0,
             },
         ];
         for deck in &decks {
@@ -1220,11 +1265,11 @@ impl Engine {
         }
     }
 
-    /// The total speed of a deck's chain, track seconds per output second: `rate * tempo` whether
-    /// the tempo is applied inside the `Keylock` stage (keylock on) or by the sink's resampler
-    /// (keylock off). What `Seek` divides a track position by to get the output time rodio wants.
+    /// The total speed of a deck's chain, track seconds per output second, exactly as
+    /// `apply_speed` last pushed it: `rate * tempo` with keylock on, `rate * tempo * pitch` with
+    /// it off. What `Seek` divides a track position by to get the output time rodio wants.
     fn speed_of(&self, index: usize) -> f32 {
-        (self.rate * self.decks[index].tempo).clamp(MIN_SPEED, MAX_SPEED)
+        self.decks[index].chain_speed
     }
 
     fn cancel_fade(&mut self) {

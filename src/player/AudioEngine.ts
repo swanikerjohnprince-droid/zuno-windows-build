@@ -294,6 +294,14 @@ export class AudioEngine {
    */
   private deckKeylock: [boolean, boolean] = [true, true];
   /**
+   * Key shift per deck, in semitones (+ = sharper): with keylock on it moves only the pitch and
+   * leaves the tempo alone; with keylock off it rides the resampler with the tempo, like a
+   * turntable. Only the Rust engine can do the split — the `<audio>` element and the YouTube
+   * players only have a playback rate, which always resamples — so the shifts are remembered here
+   * and sent wherever a Rust deck is loaded.
+   */
+  private deckKeyShift: [number, number] = [0, 0];
+  /**
    * This track is on the IFrame deck even though the selected engine is not `iframe`.
    *
    * Every other branch here asks *what is loaded* — `rustTrackId`, `audio` — rather than what
@@ -932,6 +940,11 @@ export class AudioEngine {
       .catch((error: unknown) => {
         rustAudio.warn("AudioEngine rust standby keylock re-apply failed", error);
       });
+    await rustAudio
+      .setDeckKeyShift(this.deckKeyShift[0], this.deckKeyShift[1])
+      .catch((error: unknown) => {
+        rustAudio.warn("AudioEngine rust standby key shift re-apply failed", error);
+      });
     logInternalInfo("AudioEngine rust preloaded", { trackId });
   }
 
@@ -1025,6 +1038,25 @@ export class AudioEngine {
     }
   }
 
+  /**
+   * Sets the active/standby decks' key shift in semitones (+ = sharper). Only the Rust decks can
+   * honour it; on the other engines the shift is remembered but changes nothing, because their
+   * playback rate always resamples.
+   */
+  async setDeckKeyShift(activeShift: number, standbyShift: number): Promise<void> {
+    this.deckKeyShift = [activeShift, standbyShift];
+    if (!this.useRustAudio) return;
+    const targets = deckTempoTargets({
+      rustActive: this.rustTrackId !== null,
+      rustStandby: this.rustStandbyTrackId !== null,
+      native: this.audio !== null,
+      iframe: this.player !== null,
+    });
+    if (targets.includes("rust")) {
+      await rustAudio.setDeckKeyShift(activeShift, standbyShift);
+    }
+  }
+
   /** Whether a transition to `videoId` can skip loading entirely. */
   hasPreloaded(videoId: string): boolean {
     if (this.useRustAudio) return this.rustStandbyTrackId === videoId;
@@ -1065,6 +1097,7 @@ export class AudioEngine {
       // Rust promoted the standby deck, so the faders move with it.
       this.deckTempos = [this.deckTempos[1], this.deckTempos[0]];
       this.deckKeylock = [this.deckKeylock[1], this.deckKeylock[0]];
+      this.deckKeyShift = [this.deckKeyShift[1], this.deckKeyShift[0]];
       rustAudio.adoptTransitioned(videoId, this.rustDurationSec);
       logInternalInfo("AudioEngine.transitionToPreloaded rust", { videoId, fadeMs });
       return true;
@@ -1278,6 +1311,11 @@ export class AudioEngine {
       .setDeckKeylock(this.deckKeylock[0], this.deckKeylock[1])
       .catch((error: unknown) => {
         rustAudio.warn("AudioEngine rust keylock re-apply failed", error);
+      });
+    await rustAudio
+      .setDeckKeyShift(this.deckKeyShift[0], this.deckKeyShift[1])
+      .catch((error: unknown) => {
+        rustAudio.warn("AudioEngine rust key shift re-apply failed", error);
       });
     logInternalInfo("AudioEngine rust audio loaded", {
       videoId,

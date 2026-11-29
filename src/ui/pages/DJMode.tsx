@@ -7,11 +7,15 @@ import { TrackArtwork } from "../components/TrackArtwork";
 import { cn } from "@/lib/utils";
 import { OUTPUT_RESET_EVENT } from "../settings/audioOutputDevice";
 import {
+  MAX_KEY_SHIFT,
+  MIN_KEY_SHIFT,
   RELIABLE_CONFIDENCE,
+  RELIABLE_KEY_CONFIDENCE,
   TEMPO_RANGES,
   formatBpm,
   formatPercent,
   heardBpm,
+  keyRelationLabel,
 } from "./djTempo";
 import { useDjTempo, type DeckTempoActions, type DeckTempoView, type WaveformStatus } from "./useDjTempo";
 import { Marquee } from "@/components/motion/marquee";
@@ -579,8 +583,12 @@ const TEMPO_BUTTON =
  * underneath it, so it is always clear what the fader is moving away from.
  */
 function TempoPanel({ side, view, actions }: { side: "A" | "B"; view: DeckTempoView; actions: DeckTempoActions }) {
-  const heard = view.bpm === null ? null : heardBpm(view.bpm, view.percent, view.globalRate);
+  // With keylock off the key shift rides the resampler with the tempo, so it also moves what is
+  // heard; with keylock on the time-stretch absorbs it and only the pitch moves.
+  const pitch = view.keylock ? 1 : Math.pow(2, view.keyShift / 12);
+  const heard = view.bpm === null ? null : heardBpm(view.bpm, view.percent, view.globalRate) * pitch;
   const uncertain = view.bpm !== null && !view.overridden && view.confidence < RELIABLE_CONFIDENCE;
+  const keyUncertain = view.key !== null && view.keyConfidence < RELIABLE_KEY_CONFIDENCE;
   return (
     <div className="mt-3 rounded-xl bg-background/70 p-3">
       <div className="flex items-start justify-between gap-3">
@@ -602,6 +610,52 @@ function TempoPanel({ side, view, actions }: { side: "A" | "B"; view: DeckTempoV
           </div>
           <div className="text-[10px] tabular-nums text-muted-foreground">
             track {formatBpm(view.bpm)} · fader {formatPercent(view.percent)}
+          </div>
+          <div className="mt-1 flex items-center gap-1.5">
+            <span className="text-[10px] font-bold tracking-widest text-muted-foreground">KEY</span>
+            <span className="text-xs font-bold tabular-nums">{view.effectiveKey ?? "—"}</span>
+            {view.key !== null && view.keyShift !== 0 && (
+              <span className="text-[10px] tabular-nums text-muted-foreground">
+                {view.key} {view.keyShift > 0 ? "+" : ""}{view.keyShift}
+              </span>
+            )}
+            {keyUncertain && (
+              <span
+                title="The key measurement was not confident — check it by ear before mixing on it."
+                className="rounded-md bg-primary/15 px-1.5 py-0.5 text-[9px] font-bold text-primary"
+              >
+                CHECK
+              </span>
+            )}
+            <div className="ml-auto flex shrink-0 gap-1">
+              <button
+                type="button"
+                onClick={() => actions.onKeyShift(-1)}
+                disabled={view.keyShift <= MIN_KEY_SHIFT}
+                title="One semitone flatter"
+                className={TEMPO_BUTTON}
+              >
+                ♭
+              </button>
+              <button
+                type="button"
+                onClick={() => actions.onKeyShift(1)}
+                disabled={view.keyShift >= MAX_KEY_SHIFT}
+                title="One semitone sharper"
+                className={TEMPO_BUTTON}
+              >
+                ♯
+              </button>
+              <button
+                type="button"
+                onClick={() => actions.onKeyShift(-view.keyShift)}
+                disabled={view.keyShift === 0}
+                title="Back to the track's own key"
+                className={TEMPO_BUTTON}
+              >
+                0
+              </button>
+            </div>
           </div>
         </div>
         <div className="flex shrink-0 gap-1">
@@ -1887,6 +1941,23 @@ export function DJMode({ session, playerController, onClose }: DJModeProps) {
             <div className="mt-1 flex justify-between text-[9px] font-bold text-muted-foreground">
               <span>DECK A</span><span>CENTER MIX</span><span>DECK B</span>
             </div>
+            {(() => {
+              const keyA = djTempo.tempoView("A").effectiveKey;
+              const keyB = djTempo.tempoView("B").effectiveKey;
+              const relation = djTempo.keyRelationAB;
+              if (!keyA || !keyB || !relation) return null;
+              return (
+                <div
+                  title={`The two decks' keys on the Camelot wheel: ${keyRelationLabel(relation)}`}
+                  className={cn(
+                    "mt-2 rounded-lg px-2 py-1 text-[10px] font-bold tabular-nums",
+                    relation === "clash" ? "bg-red-500/15 text-red-400" : "bg-primary/10 text-primary",
+                  )}
+                >
+                  {keyA} → {keyB} · {keyRelationLabel(relation)}
+                </div>
+              );
+            })()}
 
             <div className="mt-4 flex items-center gap-3 border-t border-white/5 pt-4">
               <button

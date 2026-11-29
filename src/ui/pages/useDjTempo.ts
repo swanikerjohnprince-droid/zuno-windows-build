@@ -16,22 +16,30 @@ import type { PlayerControllerActions } from "../../player/playerStore";
 import type { TrackAnalysis } from "../../player/rustAudio";
 import {
   DEFAULT_KEYLOCK,
+  DEFAULT_KEY_SHIFT,
   DEFAULT_TEMPO_RANGE,
   KEYLOCK_STORAGE_KEY,
+  KEY_SHIFT_STORAGE_KEY,
   TEMPO_RANGES,
+  clampKeyShift,
   clampPercent,
   doubleBpm,
   formatPercent,
   halveBpm,
   heardBpm,
+  keyRelation,
   parseBpmOverrides,
+  parseKeyShift,
   parseKeylock,
   registerTap,
   resolveBpm,
   serializeBpmOverrides,
+  serializeKeyShift,
   serializeKeylock,
+  shiftCamelot,
   syncPercent,
   tempoRatio,
+  type KeyRelation,
   type TempoRange,
 } from "./djTempo";
 
@@ -49,9 +57,13 @@ export interface DeckAnalysis {
   bpmConfidence: number;
   firstBeatSec: number;
   durationSec: number;
+  /** Measured key in Camelot notation ("8B"), or null when the track has no clear key. */
+  key: string | null;
+  /** 0-1: the winning key profile's correlation; low means "guess, not reading". */
+  keyConfidence: number;
 }
 
-const NOTHING_MEASURED = { peaks: null, bpm: null, bpmConfidence: 0, firstBeatSec: 0, durationSec: 0 };
+const NOTHING_MEASURED = { peaks: null, bpm: null, bpmConfidence: 0, firstBeatSec: 0, durationSec: 0, key: null, keyConfidence: 0 };
 
 /**
  * Waveform and tempo for a deck's track, from the one decode Rust does of it, cached by the
@@ -88,6 +100,8 @@ function useTrackAnalysis(playerController: PlayerControllerActions, track: Trac
               bpmConfidence: analysis.bpmConfidence,
               firstBeatSec: analysis.firstBeatSec,
               durationSec: analysis.durationSec,
+              key: analysis.key,
+              keyConfidence: analysis.keyConfidence,
             }
           : { id: track.id, status: "unavailable", ...NOTHING_MEASURED },
       );
@@ -121,6 +135,14 @@ export interface DeckTempoView {
   canSync: boolean;
   /** Keylock: the fader time-stretches instead of changing pitch. */
   keylock: boolean;
+  /** The track's measured key in Camelot notation, or null when nothing reliable was found. */
+  key: string | null;
+  /** 0-1: how much to trust `key`; below the reliable line it is shown as a guess. */
+  keyConfidence: number;
+  /** This deck's key shift in semitones (+ = sharper). */
+  keyShift: number;
+  /** The key actually sounding: the measured one moved by the shift, or null. */
+  effectiveKey: string | null;
   notice: string | null;
 }
 
@@ -129,6 +151,8 @@ export interface DeckTempoActions {
   onRange: (range: TempoRange) => void;
   onSync: () => void;
   onKeylock: () => void;
+  /** Moves the deck's key shift by `delta` semitones (clamped to ±12). */
+  onKeyShift: (delta: number) => void;
   onTap: () => void;
   onHalve: () => void;
   onDouble: () => void;
@@ -157,6 +181,8 @@ export interface DjTempo {
    * speed or it drifts away from the audio the moment the tempo is not 1.
    */
   deckBRateRef: RefObject<number>;
+  /** How the two decks' effective keys sit on the Camelot wheel, or null when either is unknown. */
+  keyRelationAB: KeyRelation | null;
   tempoView: (side: "A" | "B") => DeckTempoView;
   tempoActions: (side: "A" | "B") => DeckTempoActions;
   gridFor: (analysis: DeckAnalysis, inUse: number | null) => DeckGrid | null;
@@ -211,11 +237,21 @@ export function useDjTempo({
       return [...DEFAULT_KEYLOCK];
     }
   });
+  // Key shift per deck, in semitones, remembered across sessions: with keylock on it moves only
+  // the pitch; with keylock off it rides the resampler with the tempo, like a turntable.
+  const [keyShift, setKeyShift] = useState<[number, number]>(() => {
+    try {
+      return parseKeyShift(window.localStorage.getItem(KEY_SHIFT_STORAGE_KEY));
+    } catch {
+      return [...DEFAULT_KEY_SHIFT];
+    }
+  });
   const tapsRef = useRef<{ A: number[]; B: number[] }>({ A: [], B: [] });
   const noticeTimers = useRef<{ A?: number; B?: number }>({});
   /** What the engine has last been told, readable from callbacks that outlive a render. */
   const temposRef = useRef<[number, number]>([1, 1]);
   const keylockRef = useRef<[boolean, boolean]>(keylock);
+  const keyShiftRef = useRef<[number, number]>(keyShift);
   const deckBRateRef = useRef(1);
 
   // --- tempo: what is heard, per deck ----------------------------------------------------------
@@ -226,9 +262,15 @@ export function useDjTempo({
   const bpmB = resolveBpm(waveformB.bpm, overrideB);
   const pctA = deckA ? (tempoByTrack[deckA.id] ?? 0) : 0;
   const pctB = deckB ? (tempoByTrack[deckB.id] ?? 0) : 0;
-  const heardA = bpmA === null ? null : heardBpm(bpmA, pctA, globalRate);
-  const heardB = bpmB === null ? null : heardBpm(bpmB, pctB, globalRate);
-  const deckBRate = globalRate * tempoRatio(pctB);
+  // Key shift moves the pitch by 2^(shift/12). With keylock off that also moves the tempo and the
+  // playhead (the resampler does both), so what is heard and the chain speed — what Deck B's local
+  // clock has to read — include it; with keylock on the time-stretch absorbs it and only the pitch
+  // moves, so the speed is just rate × fader.
+  const pitchA = keylock[0] ? 1 : Math.pow(2, keyShift[0] / 12);
+  const pitchB = keylock[1] ? 1 : Math.pow(2, keyShift[1] / 12);
+  const heardA = bpmA === null ? null : heardBpm(bpmA, pctA, globalRate) * pitchA;
+  const heardB = bpmB === null ? null : heardBpm(bpmB, pctB, globalRate) * pitchB;
+  const deckBRate = globalRate * tempoRatio(pctB) * pitchB;
 
   // Written in an effect, never during render: a ref assigned in the render body can be read one
   // render stale by a callback (output reset, deck load) that fires between the two.
@@ -240,7 +282,11 @@ export function useDjTempo({
     keylockRef.current = keylock;
   });
 
-  // The single path that sends the faders and the keylock switches to the engine.
+  useEffect(() => {
+    keyShiftRef.current = keyShift;
+  });
+
+  // The single path that sends the faders, the keylock switches and the key shifts to the engine.
   const reapplyTempos = useCallback(() => {
     void playerController.setDjDeckTempos(temposRef.current[0], temposRef.current[1]).catch((error: unknown) => {
       /*
@@ -253,6 +299,9 @@ export function useDjTempo({
     void playerController.setDjDeckKeylock(keylockRef.current[0], keylockRef.current[1]).catch((error: unknown) => {
       logInternalError("useDjTempo could not set the deck keylock", error);
     });
+    void playerController.setDjDeckKeyShift(keyShiftRef.current[0], keyShiftRef.current[1]).catch((error: unknown) => {
+      logInternalError("useDjTempo could not set the deck key shift", error);
+    });
   }, [playerController]);
 
   // Tell the engine on every change that can matter. Also when a deck starts playing: that is
@@ -260,7 +309,7 @@ export function useDjTempo({
   useEffect(() => {
     reapplyTempos();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pctA, pctB, keylock, deckA?.id, deckB?.id, deckAPlaying, deckBPlaying, reapplyTempos]);
+  }, [pctA, pctB, keylock, keyShift, deckA?.id, deckB?.id, deckAPlaying, deckBPlaying, reapplyTempos]);
 
   // The engine resets a deck's tempo when a track loads onto it, and the fader here is remembered
   // per track, so a track that is no longer on a deck must not keep a stale position: loading it
@@ -306,6 +355,14 @@ export function useDjTempo({
     }
   }, [keylock]);
 
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(KEY_SHIFT_STORAGE_KEY, serializeKeyShift(keyShift));
+    } catch {
+      // Private mode: the shifts just do not outlive the session.
+    }
+  }, [keyShift]);
+
   useEffect(() => () => {
     window.clearTimeout(noticeTimers.current.A);
     window.clearTimeout(noticeTimers.current.B);
@@ -334,6 +391,19 @@ export function useDjTempo({
       return next;
     });
   };
+
+  const shiftKey = (side: "A" | "B", delta: number) => {
+    setKeyShift((current) => {
+      const next: [number, number] = [current[0], current[1]];
+      const index = side === "A" ? 0 : 1;
+      next[index] = clampKeyShift(next[index] + delta);
+      return next;
+    });
+  };
+
+  /** The key actually sounding on a deck: the measured one moved by that deck's shift. */
+  const effectiveKeyOf = (analysis: DeckAnalysis, shift: number): string | null =>
+    analysis.key === null ? null : shiftCamelot(analysis.key, shift);
 
   const changeTempoRange = (range: TempoRange) => {
     setTempoRange(range);
@@ -401,6 +471,7 @@ export function useDjTempo({
     const analysis = isA ? waveformA : waveformB;
     const own = isA ? bpmA : bpmB;
     const otherHeard = isA ? heardB : heardA;
+    const shift = isA ? keyShift[0] : keyShift[1];
     return {
       bpm: own,
       confidence: analysis.bpmConfidence,
@@ -411,6 +482,10 @@ export function useDjTempo({
       globalRate,
       canSync: own !== null && otherHeard !== null,
       keylock: isA ? keylock[0] : keylock[1],
+      key: analysis.key,
+      keyConfidence: analysis.keyConfidence,
+      keyShift: shift,
+      effectiveKey: effectiveKeyOf(analysis, shift),
       notice: tempoNotice[side],
     };
   };
@@ -423,6 +498,7 @@ export function useDjTempo({
       onRange: changeTempoRange,
       onSync: () => syncDeck(side),
       onKeylock: () => toggleKeylock(side),
+      onKeyShift: (delta) => shiftKey(side, delta),
       onTap: () => tapDeck(side),
       onHalve: () => {
         if (track && own !== null) setBpmOverride(track.id, halveBpm(own));
@@ -448,6 +524,11 @@ export function useDjTempo({
     return { firstBeatSec: analysis.firstBeatSec, bpm: inUse, durationSec: analysis.durationSec };
   };
 
+  const effectiveKeyA = effectiveKeyOf(waveformA, keyShift[0]);
+  const effectiveKeyB = effectiveKeyOf(waveformB, keyShift[1]);
+  const keyRelationAB =
+    effectiveKeyA !== null && effectiveKeyB !== null ? keyRelation(effectiveKeyA, effectiveKeyB) : null;
+
   return {
     waveformA,
     waveformB,
@@ -456,6 +537,7 @@ export function useDjTempo({
     heardA,
     heardB,
     deckBRateRef,
+    keyRelationAB,
     tempoView,
     tempoActions,
     gridFor,

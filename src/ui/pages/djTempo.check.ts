@@ -10,19 +10,27 @@ export {};
 import {
   DEFAULT_KEYLOCK,
   KEYLOCK_STORAGE_KEY,
+  KEY_SHIFT_STORAGE_KEY,
   beatTimes,
+  camelotFromPc,
+  clampKeyShift,
   clampPercent,
   doubleBpm,
   formatBpm,
   formatPercent,
   halveBpm,
   heardBpm,
+  keyRelation,
   parseBpmOverrides,
+  parseCamelot,
+  parseKeyShift,
   parseKeylock,
   registerTap,
   resolveBpm,
   serializeBpmOverrides,
+  serializeKeyShift,
   serializeKeylock,
+  shiftCamelot,
   syncPercent,
   tempoRatio,
 } from "./djTempo";
@@ -149,5 +157,45 @@ const switches = parseKeylock('{"A":false,"B":true}');
 check(switches[0] === false && switches[1] === true, "each deck's switch is read on its own");
 const roundTripped = parseKeylock(serializeKeylock([false, true]));
 check(roundTripped[0] === false && roundTripped[1] === true, "the switches survive a save and a load");
+
+// --- key detection notation and key shifts ------------------------------------------------------
+check(camelotFromPc(0, true) === "8B", "C major is 8B");
+check(camelotFromPc(9, false) === "8A", "A minor is 8A");
+check(camelotFromPc(7, true) === "9B", "G major is 9B");
+check(camelotFromPc(11, true) === "1B", "B major is 1B");
+check(camelotFromPc(5, true) === "7B", "F major is 7B");
+for (let pc = 0; pc < 12; pc += 1) {
+  for (const major of [true, false]) {
+    const label = camelotFromPc(pc, major);
+    const back = parseCamelot(label);
+    check(back !== null && back.pc === pc && back.major === major, `${label} parses back to pc ${pc} ${major ? "major" : "minor"}`);
+  }
+}
+check(parseCamelot("13B") === null && parseCamelot("0A") === null && parseCamelot("8C") === null, "malformed labels parse to nothing");
+check(shiftCamelot("8B", 2) === "10B", "C major shifted up two semitones is D major (10B)");
+check(shiftCamelot("8A", -2) === "6A", "A minor shifted down two semitones is 6A");
+check(shiftCamelot("8B", 12) === "8B", "shifting a full octave returns to the same key");
+check(shiftCamelot("8B", -12) === "8B", "and down an octave too");
+check(shiftCamelot("garbage", 1) === null, "a malformed label shifts to nothing");
+
+// --- key compatibility on the wheel --------------------------------------------------------------
+check(keyRelation("8B", "8B") === "same", "a key relates to itself as the same");
+check(keyRelation("8B", "9B") === "fifth", "C major and G major are a fifth apart");
+check(keyRelation("8A", "9A") === "fifth", "A minor and E minor too");
+check(keyRelation("8B", "8A") === "relative", "C major and A minor are relative");
+check(keyRelation("8B", "3B") === "clash", "C major and C# major clash");
+check(keyRelation("8B", "5A") === "clash", "C major and C minor are not a wheel move");
+check(keyRelation("8B", "nope") === null, "a malformed label has no relation");
+
+// --- saved key shifts ---------------------------------------------------------------------------
+check(KEY_SHIFT_STORAGE_KEY === "zuno.dj.keyShift", "the key shifts have their own storage key");
+check(parseKeyShift(null).every((s) => s === 0), "nothing saved means no shift");
+check(parseKeyShift("not json").every((s) => s === 0), "corrupt storage is ignored, not thrown");
+check(parseKeyShift('{"A":99,"B":-99}')[0] === 12 && parseKeyShift('{"A":99,"B":-99}')[1] === -12, "shifts clamp to one octave");
+const shifts = parseKeyShift('{"A":-3,"B":7}');
+check(shifts[0] === -3 && shifts[1] === 7, "each deck's shift is read on its own");
+const shiftRoundTrip = parseKeyShift(serializeKeyShift([-3, 7]));
+check(shiftRoundTrip[0] === -3 && shiftRoundTrip[1] === 7, "the shifts survive a save and a load");
+check(clampKeyShift(4.6) === 5, "fractional shifts round to whole semitones");
 
 console.log("djTempo checks passed");

@@ -176,3 +176,108 @@ export function parseKeylock(raw: string | null): [boolean, boolean] {
 export function serializeKeylock(keylock: [boolean, boolean]): string {
   return JSON.stringify({ A: keylock[0], B: keylock[1] });
 }
+
+/**
+ * Below this a measured key is shown as a guess ("CHECK"), not a reading. Key profiles correlate
+ * loosely even on tonal music, so the line is lower than the BPM one.
+ */
+export const RELIABLE_KEY_CONFIDENCE = 0.3;
+
+/** Key shift limits, in semitones: one octave either way, same as the engine clamps to. */
+export const MIN_KEY_SHIFT = -12;
+export const MAX_KEY_SHIFT = 12;
+
+/** No shift unless one was set — a key change is always a deliberate move. */
+export const DEFAULT_KEY_SHIFT: [number, number] = [0, 0];
+export const KEY_SHIFT_STORAGE_KEY = "zuno.dj.keyShift";
+
+export function clampKeyShift(shift: number): number {
+  return Math.max(MIN_KEY_SHIFT, Math.min(MAX_KEY_SHIFT, Math.round(shift)));
+}
+
+/** Reads the saved per-deck key shifts; anything unreadable leaves both at zero. */
+export function parseKeyShift(raw: string | null): [number, number] {
+  if (!raw) return [...DEFAULT_KEY_SHIFT];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return [...DEFAULT_KEY_SHIFT];
+    const shifts = parsed as Record<string, unknown>;
+    const a = typeof shifts.A === "number" && Number.isFinite(shifts.A) ? clampKeyShift(shifts.A) : 0;
+    const b = typeof shifts.B === "number" && Number.isFinite(shifts.B) ? clampKeyShift(shifts.B) : 0;
+    return [a, b];
+  } catch {
+    return [...DEFAULT_KEY_SHIFT];
+  }
+}
+
+export function serializeKeyShift(keyShift: [number, number]): string {
+  return JSON.stringify({ A: keyShift[0], B: keyShift[1] });
+}
+
+/**
+ * Camelot wheel maths, mirroring `keydetect.rs` on the Rust side. The wheel runs by fifths, so a
+ * pitch class p (0 = C) sits at position (p * 7) mod 12; major keys label that position with the
+ * number 8-12-1-7 on the clock plus "B", minors share their relative major's number with "A".
+ */
+export function camelotFromPc(pc: number, major: boolean): string {
+  const p = major ? pc : (pc + 3) % 12;
+  const fifths = (p * 7) % 12;
+  const number = ((fifths + 7) % 12) + 1;
+  return `${number}${major ? "B" : "A"}`;
+}
+
+/** Parses a Camelot label ("8B") back to its pitch class and mode; null when malformed. */
+export function parseCamelot(label: string): { pc: number; major: boolean } | null {
+  const match = /^([1-9]|1[0-2])([AB])$/.exec(label);
+  if (!match) return null;
+  const number = Number(match[1]);
+  const major = match[2] === "B";
+  const fifths = ((number - 8) % 12 + 12) % 12;
+  let pc = (fifths * 7) % 12;
+  if (!major) pc = ((pc - 3) % 12 + 12) % 12;
+  return { pc, major };
+}
+
+/** The label `shift` semitones away from `label` along the chromatic scale. */
+export function shiftCamelot(label: string, shift: number): string | null {
+  const parsed = parseCamelot(label);
+  if (!parsed) return null;
+  const pc = (((parsed.pc + shift) % 12) + 12) % 12;
+  return camelotFromPc(pc, parsed.major);
+}
+
+export type KeyRelation = "same" | "relative" | "fifth" | "clash";
+
+/**
+ * How two keys sit on the Camelot wheel: same position, one step apart (a fifth, same mode),
+ * opposite (relative major/minor), or anything else. Wheel position counts minors at their
+ * relative major's spot plus 12, so the distance between any two labels is 0-12.
+ */
+export function keyRelation(a: string, b: string): KeyRelation | null {
+  const pa = parseCamelot(a);
+  const pb = parseCamelot(b);
+  if (!pa || !pb) return null;
+  const wheelPos = (k: { pc: number; major: boolean }): number => {
+    const p = k.major ? k.pc : (k.pc + 3) % 12;
+    return (p * 7) % 12 + (k.major ? 12 : 0);
+  };
+  const d = Math.abs(wheelPos(pa) - wheelPos(pb));
+  const distance = Math.min(d, 24 - d);
+  if (distance === 0) return "same";
+  if (distance === 12) return "relative";
+  if (distance === 1 && pa.major === pb.major) return "fifth";
+  return "clash";
+}
+
+export function keyRelationLabel(relation: KeyRelation): string {
+  switch (relation) {
+    case "same":
+      return "same key";
+    case "relative":
+      return "relative (minor/major)";
+    case "fifth":
+      return "a fifth apart";
+    case "clash":
+      return "clashing";
+  }
+}

@@ -46,6 +46,7 @@ mod windows_media;
 mod linux_media;
 
 mod audio;
+mod keydetect;
 mod keylock;
 mod process_memory;
 mod discord_rpc;
@@ -4444,6 +4445,11 @@ struct TrackAnalysis {
     first_beat_sec: f64,
     /// Length of the audio actually decoded, which is what the grid is laid out against.
     duration_sec: f64,
+    /// Measured key in Camelot wheel notation ("8B" = C major, "8A" = A minor), or `None` when
+    /// the track has no clear key (too short, speech, noise).
+    key: Option<String>,
+    /// 0-1: the winning key profile's correlation. Low means "do not trust the key".
+    key_confidence: f32,
 }
 
 /**
@@ -4592,6 +4598,8 @@ async fn native_audio_waveform(
             bpm_confidence: analysis.tempo.map_or(0.0, |tempo| tempo.confidence),
             first_beat_sec: analysis.tempo.map_or(0.0, |tempo| tempo.first_beat_sec),
             duration_sec: analysis.frames as f64 / analysis.sample_rate.max(1) as f64,
+            key: analysis.key.as_ref().map(|key| key.camelot()),
+            key_confidence: analysis.key.map_or(0.0, |key| key.confidence),
         })
     })
     .await
@@ -4617,6 +4625,7 @@ struct Analysis {
     frames: u64,
     sample_rate: u32,
     tempo: Option<tempo::Tempo>,
+    key: Option<keydetect::Key>,
 }
 
 fn analyse_audio<S>(mut source: S, buckets: usize) -> Analysis
@@ -4627,6 +4636,7 @@ where
     let sample_rate = source.sample_rate().get();
     let frames_per_chunk = ((sample_rate / 50).max(1)) as u64;
     let mut onsets = tempo::OnsetBuilder::new(sample_rate);
+    let mut keys = keydetect::ChromaBuilder::new(sample_rate);
     let mut chunks: Vec<f32> = Vec::new();
     let mut chunk_peak = 0f32;
     let mut frame_index: u64 = 0;
@@ -4644,8 +4654,11 @@ where
             }
         }
         // The waveform wants the loudest channel (averaging cancels out-of-phase content), but
-        // tempo wants the centred mix, where the kick and snare are: see `tempo.rs`.
-        onsets.push(frame_sum / channels as f32);
+        // tempo and key want the centred mix, where the kick, snare and chords are: see
+        // `tempo.rs` and `keydetect.rs`.
+        let mono = frame_sum / channels as f32;
+        onsets.push(mono);
+        keys.push(mono);
         chunk_peak = chunk_peak.max(frame_peak);
         frame_index += 1;
         if frame_index % frames_per_chunk == 0 {
@@ -4657,7 +4670,7 @@ where
         chunks.push(chunk_peak);
     }
     if chunks.is_empty() {
-        return Analysis { peaks: vec![0f32; buckets], frames: 0, sample_rate, tempo: None };
+        return Analysis { peaks: vec![0f32; buckets], frames: 0, sample_rate, tempo: None, key: None };
     }
 
     let total = chunks.len();
@@ -4668,7 +4681,7 @@ where
             chunks[from..to].iter().cloned().fold(0f32, f32::max)
         })
         .collect();
-    Analysis { peaks, frames: frame_index, sample_rate, tempo: onsets.finish() }
+    Analysis { peaks, frames: frame_index, sample_rate, tempo: onsets.finish(), key: keys.finish() }
 }
 
 /// The ten band gains and the preamp, in dB. Applies to whatever is playing, immediately.
@@ -4818,6 +4831,22 @@ fn native_audio_set_deck_keylock(
         .send(audio::Command::SetDeckKeylock {
             active_keylock,
             standby_keylock,
+        })
+        .map_err(cache_error)
+}
+
+/// Sets each deck's key shift in semitones (+ = sharper). With keylock on it moves only the pitch
+/// and leaves the tempo alone; with keylock off pitch and tempo move together, like a turntable.
+#[tauri::command]
+fn native_audio_set_deck_key_shift(
+    state: tauri::State<'_, audio::NativeAudio>,
+    active_shift: f32,
+    standby_shift: f32,
+) -> Result<(), CommandError> {
+    state
+        .send(audio::Command::SetDeckKeyShift {
+            active_shift,
+            standby_shift,
         })
         .map_err(cache_error)
 }
@@ -5843,6 +5872,7 @@ pub fn run() {
             native_audio_set_deck_volumes,
             native_audio_set_deck_tempos,
             native_audio_set_deck_keylock,
+            native_audio_set_deck_key_shift,
             native_audio_has_standby,
             native_audio_drop_standby,
             native_audio_drop_active,

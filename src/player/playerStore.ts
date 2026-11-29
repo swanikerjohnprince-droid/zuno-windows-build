@@ -73,6 +73,7 @@ type PlayerControllerMethod =
   | "getTrackAnalysis"
   | "setDjDeckTempos"
   | "setDjDeckKeylock"
+  | "setDjDeckKeyShift"
   | "togglePlayPause"
   | "addToQueue"
   | "playNext"
@@ -217,6 +218,8 @@ class ActivePlayerController implements PlayerControllerActions {
     tabManager.getActivePlayer().setDjDeckVolumes(activeVolume, standbyVolume);
   setDjDeckKeylock = (activeKeylock: boolean, standbyKeylock: boolean) =>
     tabManager.getActivePlayer().setDjDeckKeylock(activeKeylock, standbyKeylock);
+  setDjDeckKeyShift = (activeShift: number, standbyShift: number) =>
+    tabManager.getActivePlayer().setDjDeckKeyShift(activeShift, standbyShift);
   mixToTrack = (track: Track, fadeMs = 4000) => tabManager.getActivePlayer().mixToTrack(track, fadeMs);
 }
 

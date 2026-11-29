@@ -132,6 +132,11 @@ export interface TrackAnalysis {
   firstBeatSec: number;
   /** Length of the audio actually decoded; the grid is laid out against this. */
   durationSec: number;
+  /** Measured key in Camelot notation ("8B" = C major, "8A" = A minor), or null when the track has
+   * no clear key (too short, speech, noise). */
+  key: string | null;
+  /** 0-1. The winning key profile's correlation: below ~0.3, show the key as a guess ("CHECK"). */
+  keyConfidence: number;
 }
 
 interface TrackAnalysisPayload {
@@ -140,6 +145,8 @@ interface TrackAnalysisPayload {
   bpmConfidence: number;
   firstBeatSec: number;
   durationSec: number;
+  key: string | null;
+  keyConfidence: number;
 }
 
 /**
@@ -212,6 +219,14 @@ export function setDeckTempos(activeTempo: number, standbyTempo: number): Promis
 /** Turns keylock (pitch-preserving tempo) on or off for each deck. */
 export function setDeckKeylock(activeKeylock: boolean, standbyKeylock: boolean): Promise<void> {
   return invoke("native_audio_set_deck_keylock", { activeKeylock, standbyKeylock });
+}
+
+/**
+ * Each deck's key shift in semitones (+ = sharper). With keylock on it moves only the pitch; with
+ * keylock off it rides the resampler with the tempo, like a turntable.
+ */
+export function setDeckKeyShift(activeShift: number, standbyShift: number): Promise<void> {
+  return invoke("native_audio_set_deck_key_shift", { activeShift, standbyShift });
 }
 
 export function pauseStandby(trackId: string): Promise<boolean> {

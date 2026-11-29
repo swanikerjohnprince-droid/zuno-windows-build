@@ -1662,6 +1662,11 @@ export class PlayerController {
     await this.audioEngine.setDeckKeylock(activeKeylock, standbyKeylock);
   }
 
+  /** Sets the active/standby decks' key shift in semitones (+ = sharper). */
+  async setDjDeckKeyShift(activeShift: number, standbyShift: number): Promise<void> {
+    await this.audioEngine.setDeckKeyShift(activeShift, standbyShift);
+  }
+
   getCuedDuration(track: Track): number {
     return this.audioEngine.getPreloadedDuration(track.id) || track.durationSec || 0;
   }
