@@ -118,6 +118,16 @@ window.addEventListener("unhandledrejection", (event) => {
 });
 
 /*
+ * The webview's own drag-drop handler is off (`dragDropEnabled: false` in tauri.conf.json) so
+ * the DJ queue can receive browser link drops as HTML5 events — with it on, WebView2 swallows
+ * non-file drags before the page ever sees them. The flip side: WebView2's default for an OS
+ * file dropped anywhere else in the window is to navigate to that file, so swallow those here.
+ * The DJ queue panel handles its own drops in DJMode.tsx.
+ */
+window.addEventListener("dragover", (event) => event.preventDefault());
+window.addEventListener("drop", (event) => event.preventDefault());
+
+/*
  * The outermost boundary. Nothing below it can be recovered from selectively, so its only
  * job is to make sure a render error leaves something on screen with a button on it rather
  * than a blank window — a desktop shell has no address bar to reload from.

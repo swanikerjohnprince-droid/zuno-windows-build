@@ -21,6 +21,7 @@
         "height": 900,
         "minWidth": 900,
         "minHeight": 600,
+        "dragDropEnabled": false,
         "additionalBrowserArgs": "--remote-debugging-port=9222 --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required"
       }
     ],

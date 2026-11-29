@@ -621,6 +621,11 @@ export class LibraryController {
     return this.dataSource.resolveLink(url);
   }
 
+  /** Resolves a track id (for YouTube, a video id) to a full Track — e.g. a link dropped on the DJ queue. */
+  async getTrack(id: string): Promise<Track> {
+    return this.dataSource.getTrack(id);
+  }
+
   async searchCategory(query: string, category: SearchCategory): Promise<SearchResults> {
     if (!this.dataSource.searchCategory) {
       return { artists: [], tracks: [], albums: [], playlists: [] };
