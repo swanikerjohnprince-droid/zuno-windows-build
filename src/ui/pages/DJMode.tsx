@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Track } from "../../datasource/types";
-import { usePlayerSessionSelector, type PlayerControllerActions } from "../../player/playerStore";
+import { libraryController, usePlayerSessionSelector, type PlayerControllerActions } from "../../player/playerStore";
 import type { PlayerSession } from "../../player/PlayerController";
 import { TrackArtwork } from "../components/TrackArtwork";
 import { cn } from "@/lib/utils";
@@ -15,7 +15,9 @@ import {
 } from "./djTempo";
 import { useDjTempo, type DeckTempoActions, type DeckTempoView, type WaveformStatus } from "./useDjTempo";
 import { Marquee } from "@/components/motion/marquee";
-import { PlayIcon, PauseIcon, MusicNoteIcon, ArrowRightIcon } from "@/ui/icons";
+import { Loader } from "@/components/motion/loader";
+import { logInternalError } from "../../internal/logging";
+import { CheckIcon, PlayIcon, PauseIcon, MusicNoteIcon, ArrowRightIcon, PlaylistAddIcon } from "@/ui/icons";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { scanLocalAudioPaths } from "../../player/localPlaylists";
 
@@ -857,6 +859,18 @@ function useStableQueue(): Track[] {
   return usePlayerSessionSelector(selectQueue, sameTracks);
 }
 
+const EMPTY_HISTORY: Track[] = [];
+const selectHistory = (session: PlayerSession | null) => session?.history ?? EMPTY_HISTORY;
+
+/**
+ * The played-from-queue history, with the same stable identity as the queue: `history` is
+ * re-sliced on every player emit, and comparing by track identity keeps the list below from
+ * re-rendering on emits that never touched it.
+ */
+function useStableHistory(): Track[] {
+  return usePlayerSessionSelector(selectHistory, sameTracks);
+}
+
 /**
  * Where a queue track being dragged currently is: `null` when nothing is being dragged, `"none"`
  * while dragging over empty space, otherwise the deck under the pointer. One value instead of a
@@ -999,8 +1013,43 @@ const DjQueue = memo(function DjQueue({
   onAddLocalFiles: () => void;
 }) {
   const queue = useStableQueue();
+  const history = useStableHistory();
+  const [view, setView] = useState<"queue" | "history">("queue");
+  /* null = idle, string = the draft name being edited. */
+  const [saveDraft, setSaveDraft] = useState<string | null>(null);
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">("idle");
   const [ghost, setGhost] = useState<{ track: Track; x: number; y: number; over: "A" | "B" | null } | null>(null);
   const teardownRef = useRef<(() => void) | null>(null);
+
+  // History is stored oldest-first; the panel reads it newest-first, like the History page.
+  const list = view === "queue" ? queue : [...history].reverse();
+
+  /*
+   * Saves whichever list is showing — the queue, or the songs the queue has already played —
+   * as a playlist. Local files are filtered out because YouTube playlists cannot hold them.
+   */
+  const handleSave = async () => {
+    if (saveDraft === null || saveState === "saving") return;
+    const title = saveDraft.trim();
+    if (!title) return;
+
+    const trackIds = list.map((track) => track.id).filter((id) => !id.startsWith("local:"));
+    setSaveState("saving");
+    try {
+      await libraryController.createPlaylist(title, { trackIds });
+      setSaveDraft(null);
+      setSaveState("saved");
+      window.setTimeout(() => setSaveState("idle"), 2000);
+    } catch (error) {
+      logInternalError("DjQueue.saveAsPlaylist failed", error);
+      setSaveState("idle");
+    }
+  };
+
+  const switchView = (next: "queue" | "history") => {
+    setSaveDraft(null);
+    setView(next);
+  };
 
   // Closing DJ Mode mid-drag must not leave window listeners attached, or the cursor and text
   // selection locked the way a drag sets them.
@@ -1099,29 +1148,119 @@ const DjQueue = memo(function DjQueue({
     <div className="flex max-h-[30rem] min-w-0 flex-col rounded-2xl bg-card/60 p-4">
       <div className="mb-3 flex shrink-0 items-center justify-between gap-3">
         <div>
-          <div className="text-xs font-bold tracking-widest">QUEUE</div>
+          <div className="text-xs font-bold tracking-widest">
+            {view === "queue" ? "QUEUE" : "HISTORY"}
+          </div>
           <div className="text-[10px] text-muted-foreground">
-            Drag a track onto a deck, or press A / B to load it. Your main Zuno queue stays here.
+            {view === "queue"
+              ? "Drag a track onto a deck, or press A / B to load it. Your main Zuno queue stays here."
+              : "Songs this queue has already played, newest first. Drag one back onto a deck."}
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          <button
-            type="button"
-            onClick={onAddLocalFiles}
-            title="Pick audio files from your PC and add them to the queue"
-            className="rounded-full bg-primary px-2.5 py-1 text-[9px] font-bold tracking-wider text-primary-foreground transition-colors hover:bg-primary/90"
+          <div
+            role="tablist"
+            aria-label="Queue or history"
+            className="flex rounded-full bg-muted p-0.5"
           >
-            + ADD FROM PC
-          </button>
+            {(["queue", "history"] as const).map((option) => (
+              <button
+                key={option}
+                type="button"
+                role="tab"
+                aria-selected={view === option}
+                onClick={() => switchView(option)}
+                className={cn(
+                  "rounded-full px-2 py-1 text-[9px] font-bold tracking-wider transition-colors",
+                  view === option
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {option === "queue" ? "QUEUE" : "HISTORY"}
+              </button>
+            ))}
+          </div>
+          {view === "queue" && (
+            <button
+              type="button"
+              onClick={onAddLocalFiles}
+              title="Pick audio files from your PC and add them to the queue"
+              className="rounded-full bg-primary px-2.5 py-1 text-[9px] font-bold tracking-wider text-primary-foreground transition-colors hover:bg-primary/90"
+            >
+              + ADD FROM PC
+            </button>
+          )}
+          {list.length > 0 && (
+            <button
+              type="button"
+              onClick={() =>
+                setSaveDraft((draft) =>
+                  draft === null ? (view === "history" ? "My history" : "My queue") : null,
+                )
+              }
+              aria-expanded={saveDraft !== null}
+              title={view === "history" ? "Save history as a playlist" : "Save the queue as a playlist"}
+              className={cn(
+                "grid size-6 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-background hover:text-foreground",
+                saveState === "saved" && "text-primary",
+              )}
+            >
+              {saveState === "saving" ? (
+                <Loader variant="spinner" size={13} />
+              ) : saveState === "saved" ? (
+                <CheckIcon size={13} aria-hidden="true" />
+              ) : (
+                <PlaylistAddIcon size={13} aria-hidden="true" />
+              )}
+              <span className="sr-only">
+                {view === "history" ? "Save history as a playlist" : "Save the queue as a playlist"}
+              </span>
+            </button>
+          )}
           <span className="rounded-full bg-muted px-2 py-1 text-[9px] font-bold text-muted-foreground">
-            {queue.length} TRACKS
+            {view === "queue" ? `${queue.length} TRACKS` : `${history.length} PLAYED`}
           </span>
         </div>
       </div>
+      {saveDraft !== null && (
+        <div className="mb-2 flex shrink-0 items-center gap-2 rounded-xl bg-background/60 p-2">
+          <input
+            autoFocus
+            value={saveDraft}
+            onChange={(event) => setSaveDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") void handleSave();
+              if (event.key === "Escape") setSaveDraft(null);
+            }}
+            aria-label="New playlist name"
+            className="w-full min-w-0 rounded-lg bg-card px-2 py-1 text-xs text-foreground outline-none focus:ring-1 focus:ring-inset focus:ring-border"
+          />
+          <span className="shrink-0 text-[10px] text-muted-foreground">
+            {list.length} {list.length === 1 ? "song" : "songs"}
+          </span>
+          <button
+            type="button"
+            onClick={() => setSaveDraft(null)}
+            className="shrink-0 rounded-full px-2 py-1 text-[9px] font-bold text-muted-foreground transition-colors hover:text-foreground"
+          >
+            CANCEL
+          </button>
+          <button
+            type="button"
+            disabled={saveState === "saving" || !saveDraft.trim()}
+            onClick={() => void handleSave()}
+            className="shrink-0 rounded-full bg-primary px-2.5 py-1 text-[9px] font-bold tracking-wider text-primary-foreground transition-colors hover:bg-primary/90 disabled:pointer-events-none disabled:opacity-50"
+          >
+            {saveState === "saving" ? "SAVING..." : "SAVE"}
+          </button>
+        </div>
+      )}
       <div className="min-h-0 flex-1 overflow-auto pr-1">
-        {queue.map((track, index) => (
+        {list.map((track, index) => (
           <QueueRow
-            key={track.id}
+            // History can hold the same track twice; the index keeps those keys distinct.
+            key={view === "queue" ? track.id : `${track.id}:${index}`}
             track={track}
             index={index}
             isA={deckAId === track.id}
@@ -1132,8 +1271,12 @@ const DjQueue = memo(function DjQueue({
             onLoadB={onLoadB}
           />
         ))}
-        {!queue.length && (
-          <div className="py-6 text-center text-xs text-muted-foreground">Add tracks to the main Zuno queue.</div>
+        {!list.length && (
+          <div className="py-6 text-center text-xs text-muted-foreground">
+            {view === "queue"
+              ? "Add tracks to the main Zuno queue."
+              : "Nothing played yet — finished tracks land here."}
+          </div>
         )}
       </div>
       {ghost && createPortal(
