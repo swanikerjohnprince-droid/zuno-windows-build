@@ -1613,30 +1613,64 @@ export class PlayerController {
        * Shemen audio is published to the media server by `getStreamData`; its `media`
        * reference resolves to that in-process buffer on the Rust side, so analysis decodes
        * the same bytes playback uses instead of waiting on a deck buffer that never comes.
+       *
+       * A failure here is not "no analysis": the track may already be sitting on a deck, which
+       * registers a stream buffer under its id, so fall through with `source: null` and let the
+       * Rust side wait for that buffer instead of giving up before asking it.
        */
-      const data = this.dataSource.getStreamData ? await this.dataSource.getStreamData(track) : null;
-      source = data?.rustSource ?? null;
-      if (!source) return null;
-    }
-
-    const job = rustAudio
-      .analyseTrack(track.id, source, buckets)
-      .then((analysis) => {
-        this.waveformCache.set(key, analysis);
-        return analysis;
-      })
-      .catch((error: unknown) => {
-        logInternalWarn("PlayerController.getTrackAnalysis unavailable", {
+      try {
+        const data = this.dataSource.getStreamData ? await this.dataSource.getStreamData(track) : null;
+        source = data?.rustSource ?? null;
+      } catch (error) {
+        logInternalWarn("PlayerController.getTrackAnalysis shemen source failed", {
           trackId: track.id,
           error: error instanceof Error ? error.message : String(error),
         });
-        return null;
-      })
+      }
+    }
+
+    const job = this
+      .analyseWithRetry(track.id, source, buckets, key)
       .finally(() => {
         this.waveformInFlight.delete(key);
       });
     this.waveformInFlight.set(key, job);
     return job;
+  }
+
+  /**
+   * One decode per attempt, a few attempts spaced out. A streaming track is analysed from the
+   * buffer its own load is filling, and that buffer is registered only once `getStreamData` plus
+   * the deck load have got far enough — on a cold track that can outlast the engine's own wait,
+   * most of all for a track cued onto Deck B before anything is playing. A single attempt then
+   * reports "not loaded yet" and the deck would sit without a waveform until something else
+   * re-asked; these retries are that something. A success is cached; a null never is, so asking
+   * again later still works. Concurrent callers share the one in-flight job.
+   */
+  private async analyseWithRetry(
+    trackId: string,
+    source: import("../datasource/types").RustAudioSource | null,
+    buckets: number,
+    cacheKey: string,
+  ): Promise<rustAudio.TrackAnalysis | null> {
+    const attempts = 5;
+    for (let attempt = 1; attempt <= attempts; attempt += 1) {
+      try {
+        const analysis = await rustAudio.analyseTrack(trackId, source, buckets);
+        this.waveformCache.set(cacheKey, analysis);
+        return analysis;
+      } catch (error: unknown) {
+        logInternalWarn("PlayerController.getTrackAnalysis unavailable", {
+          trackId,
+          attempt,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        if (attempt < attempts) {
+          await new Promise((resolve) => setTimeout(resolve, 4000));
+        }
+      }
+    }
+    return null;
   }
 
   /** Starts a track already decoded on the standby DJ deck without swapping active ownership. */

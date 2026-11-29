@@ -105,6 +105,10 @@ function useTrackAnalysis(playerController: PlayerControllerActions, track: Trac
             }
           : { id: track.id, status: "unavailable", ...NOTHING_MEASURED },
       );
+    }).catch(() => {
+      // A rejection must not leave the deck at "loading" forever: "Analysing…" with no waveform
+      // and no BPM, and no retry until the retryKey happens to flip.
+      if (!cancelled) setResult({ id: track.id, status: "unavailable", ...NOTHING_MEASURED });
     });
     return () => {
       cancelled = true;

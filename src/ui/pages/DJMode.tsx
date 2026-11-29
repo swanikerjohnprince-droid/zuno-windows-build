@@ -1534,8 +1534,14 @@ export function DJMode({ session, playerController, onClose }: DJModeProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playerController]);
 
-  const durationA = deckA?.durationSec ?? playerController.getDuration();
-  const durationB = deckBDuration || deckB?.durationSec || 0;
+  /*
+   * The decoded length out of the analysis is the most truthful duration there is — container
+   * metadata can be missing or off by seconds — so it sits in each deck's fallback chain. Without
+   * it, a deck whose cue never resolved and whose track carries no duration renders a dead
+   * 0:00/0:00 timeline and a blank, disabled waveform strip even once its waveform is ready.
+   */
+  const durationA = deckA?.durationSec || waveformA.durationSec || playerController.getDuration();
+  const durationB = deckBDuration || waveformB.durationSec || deckB?.durationSec || 0;
 
   // The player store intentionally does not emit on every audio sample, so the DJ surface
   // keeps its own lightweight visual clock while the real audio engine remains the source of truth.
