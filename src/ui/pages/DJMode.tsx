@@ -19,6 +19,7 @@ import { Loader } from "@/components/motion/loader";
 import { logInternalError } from "../../internal/logging";
 import { CheckIcon, PlayIcon, PauseIcon, MusicNoteIcon, ArrowRightIcon, PlaylistAddIcon } from "@/ui/icons";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { scanLocalAudioPaths } from "../../player/localPlaylists";
 
 /** Bounds for the operator-adjustable "MIX A → B" transition length, in seconds. */
@@ -1002,6 +1003,7 @@ const DjQueue = memo(function DjQueue({
   onLoadB,
   onDragTarget,
   onAddLocalFiles,
+  onDropFiles,
 }: {
   deckAId: string | null;
   deckBId: string | null;
@@ -1011,10 +1013,53 @@ const DjQueue = memo(function DjQueue({
   onLoadB: (track: Track) => void;
   onDragTarget: (target: DragTarget) => void;
   onAddLocalFiles: () => void;
+  /** OS files dropped onto this panel, already filtered to the ones worth scanning. */
+  onDropFiles: (paths: string[]) => void;
 }) {
   const queue = useStableQueue();
   const history = useStableHistory();
   const [view, setView] = useState<"queue" | "history">("queue");
+  /* True while an OS file drag hovers this panel, so the drop target is visible. */
+  const [fileDropHover, setFileDropHover] = useState(false);
+
+  /*
+   * OS file drop, via Tauri's webview drag-drop events rather than HTML5 drag events — with
+   * Tauri's file-drop handling on (its default), WebView2 on Windows never delivers the HTML5
+   * ones. Only drops landing inside this panel count; the payload position is physical pixels,
+   * so it is divided by the device pixel ratio before hit-testing in CSS pixels.
+   */
+  useEffect(() => {
+    const overQueue = (position: { x: number; y: number }) => {
+      const scale = window.devicePixelRatio || 1;
+      return Boolean(
+        document
+          .elementFromPoint(position.x / scale, position.y / scale)
+          ?.closest<HTMLElement>("[data-dj-queue]"),
+      );
+    };
+
+    let unlisten: (() => void) | undefined;
+    void getCurrentWebview()
+      .onDragDropEvent((event) => {
+        const payload = event.payload;
+        if (payload.type === "leave") {
+          setFileDropHover(false);
+          return;
+        }
+        const inside = overQueue(payload.position);
+        if (payload.type === "drop") {
+          setFileDropHover(false);
+          // Folders are passed through too: local_audio_scan accepts them like the file dialog.
+          if (inside && payload.paths.length > 0) onDropFiles(payload.paths);
+          return;
+        }
+        setFileDropHover(inside);
+      })
+      .then((fn) => {
+        unlisten = fn;
+      });
+    return () => unlisten?.();
+  }, [onDropFiles]);
   /* null = idle, string = the draft name being edited. */
   const [saveDraft, setSaveDraft] = useState<string | null>(null);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">("idle");
@@ -1145,7 +1190,18 @@ const DjQueue = memo(function DjQueue({
   }, [onDragTarget, onLoadA, onLoadB, scrollRef]);
 
   return (
-    <div className="flex max-h-[30rem] min-w-0 flex-col rounded-2xl bg-card/60 p-4">
+    <div
+      data-dj-queue
+      className={cn(
+        "relative flex max-h-[30rem] min-w-0 flex-col rounded-2xl bg-card/60 p-4",
+        fileDropHover && "ring-2 ring-primary",
+      )}
+    >
+      {fileDropHover && (
+        <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center rounded-2xl bg-primary/15 text-xs font-bold tracking-widest text-primary">
+          DROP TO ADD TO QUEUE
+        </div>
+      )}
       <div className="mb-3 flex shrink-0 items-center justify-between gap-3">
         <div>
           <div className="text-xs font-bold tracking-widest">
@@ -1153,7 +1209,7 @@ const DjQueue = memo(function DjQueue({
           </div>
           <div className="text-[10px] text-muted-foreground">
             {view === "queue"
-              ? "Drag a track onto a deck, or press A / B to load it. Your main Zuno queue stays here."
+              ? "Drag a track onto a deck, or press A / B to load it. Drop audio files from your PC here."
               : "Songs this queue has already played, newest first. Drag one back onto a deck."}
           </div>
         </div>
@@ -1656,6 +1712,21 @@ export function DJMode({ session, playerController, onClose }: DJModeProps) {
   }, [playerController]);
 
   /**
+   * OS files dragged onto the queue panel: the same scan-and-queue path as "Add from PC" —
+   * `local_audio_scan` takes plain file paths as well as folders — so dropped music lands on
+   * the queue ready to load on a deck.
+   */
+  const handleDropFiles = useCallback(async (paths: string[]) => {
+    if (!paths.length) return;
+    try {
+      const tracks = await scanLocalAudioPaths(paths);
+      if (tracks.length) playerController.addTracksToQueue(tracks);
+    } catch (error) {
+      logInternalError("DJMode.dropFiles failed", error);
+    }
+  }, [playerController]);
+
+  /**
    * The headline DJ move: hand playback from the active deck straight to the cued Deck B over
    * `transitionSec`, using the real native crossfade rather than the manual crossfader slider.
    * On success Deck B becomes the new active track (the engine swaps deck ownership), so we
@@ -1789,8 +1860,9 @@ export function DJMode({ session, playerController, onClose }: DJModeProps) {
           />
         </div>
 
-        {/* The mixer takes one half, the queue the other; they stack when the panel is narrow. */}
-        <div className="mt-4 grid items-stretch gap-4 @3xl/djmode:grid-cols-2">
+        {/* The mixer takes a third, the queue two thirds — the queue is the panel you read and
+            drag from most, so it gets the extra quarter of space; they stack when narrow. */}
+        <div className="mt-4 grid items-stretch gap-4 @3xl/djmode:grid-cols-[1fr_2fr]">
           <div className="min-w-0 rounded-2xl bg-card/60 p-5">
             <div className="mb-3 flex items-start justify-between gap-3">
               <div>
@@ -1862,6 +1934,7 @@ export function DJMode({ session, playerController, onClose }: DJModeProps) {
             onLoadB={loadOnDeckB}
             onDragTarget={setDragTarget}
             onAddLocalFiles={handleAddLocalFiles}
+            onDropFiles={handleDropFiles}
           />
         </div>
       </div>

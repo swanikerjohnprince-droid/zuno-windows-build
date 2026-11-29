@@ -341,7 +341,11 @@ export function Layout({
                         splitOrientation === "vertical" ? "w-px" : "h-px",
                       )}
                     />
-                    <section data-split-panel className="min-h-0 min-w-0 flex-1 overflow-hidden rounded-xl bg-card/30">
+                    {/* The DJ panel takes three quarters of the screen in Split Mode — the
+                        decks plus a wide queue — leaving the browse half a quarter. flex-[3]
+                        against the browse side's flex-1 gives exactly that 1:3 ratio in both
+                        orientations, since flex-col honours flex ratios on the cross axis too. */}
+                    <section data-split-panel className="min-h-0 min-w-0 flex-[3] overflow-hidden rounded-xl bg-card/30">
                       {splitPanel}
                     </section>
                   </div>
