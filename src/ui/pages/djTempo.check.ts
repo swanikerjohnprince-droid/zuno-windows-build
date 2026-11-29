@@ -13,6 +13,7 @@ import {
   KEY_SHIFT_STORAGE_KEY,
   beatTimes,
   camelotFromPc,
+  camelotWheelFrom,
   clampKeyShift,
   clampPercent,
   doubleBpm,
@@ -21,6 +22,7 @@ import {
   halveBpm,
   heardBpm,
   keyRelation,
+  keyShiftBetween,
   parseBpmOverrides,
   parseCamelot,
   parseKeyShift,
@@ -31,6 +33,7 @@ import {
   serializeKeyShift,
   serializeKeylock,
   shiftCamelot,
+  snapPercent,
   syncPercent,
   tempoRatio,
 } from "./djTempo";
@@ -197,5 +200,23 @@ check(shifts[0] === -3 && shifts[1] === 7, "each deck's shift is read on its own
 const shiftRoundTrip = parseKeyShift(serializeKeyShift([-3, 7]));
 check(shiftRoundTrip[0] === -3 && shiftRoundTrip[1] === 7, "the shifts survive a save and a load");
 check(clampKeyShift(4.6) === 5, "fractional shifts round to whole semitones");
+
+const wheelB = camelotWheelFrom("8B");
+check(wheelB !== null && wheelB.length === 12 && wheelB[0] === "8B", "the wheel from C major starts at 8B and holds 12 keys");
+check(wheelB !== null && wheelB[1] === "9B", "one wheel step up from C major is G major (9B), a fifth");
+check(wheelB !== null && new Set(wheelB).size === 12 && wheelB.every((k) => k.endsWith("B")), "the wheel holds each major exactly once");
+check(camelotWheelFrom("8A")?.[1] === "9A", "one wheel step up from A minor is E minor (9A)");
+check(camelotWheelFrom("nope") === null, "a malformed label has no wheel");
+
+check(keyShiftBetween("8B", "10B") === 2, "C major to D major is up two semitones");
+check(keyShiftBetween("8B", "9B") === -5, "C major to G major is shortest five semitones down (not seven up)");
+check(keyShiftBetween("8B", "8B") === 0, "a key to itself is no shift");
+check(keyShiftBetween("8A", "8B") === null, "a pitch shift cannot change mode, so major to minor has no shift");
+check(keyShiftBetween("8B", "nope") === null, "a malformed target has no shift");
+const wheelTarget = camelotWheelFrom("8B")?.[4];
+check(wheelTarget !== undefined && shiftCamelot("8B", keyShiftBetween("8B", wheelTarget) ?? 0) === wheelTarget, "shifting along the wheel lands on the picked key");
+
+check(snapPercent(0) === 0 && snapPercent(0.3) === 0 && snapPercent(-0.49) === 0, "the fader snaps to zero within half a percent");
+check(snapPercent(0.5) === 0.5 && snapPercent(-8) === -8 && snapPercent(3.2) === 3.2, "anything beyond the snap band keeps its value");
 
 console.log("djTempo checks passed");

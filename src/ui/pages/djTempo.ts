@@ -29,6 +29,17 @@ export function clampPercent(percent: number, range: number): number {
   return Math.max(-range, Math.min(range, percent));
 }
 
+/**
+ * How close to zero the fader has to be to snap onto the track's own tempo. The fader's step is
+ * 0.1, so anything under half a percent reads as "at zero" while dragging.
+ */
+export const TEMPO_SNAP_PERCENT = 0.5;
+
+/** The fader percent with the snap-to-original applied: within TEMPO_SNAP_PERCENT of zero it is 0. */
+export function snapPercent(percent: number): number {
+  return Math.abs(percent) < TEMPO_SNAP_PERCENT ? 0 : percent;
+}
+
 /** The BPM actually heard: the track's own, scaled by the global rate and the deck's fader. */
 export function heardBpm(bpm: number, percent: number, globalRate = 1): number {
   return bpm * globalRate * tempoRatio(percent);
@@ -280,4 +291,34 @@ export function keyRelationLabel(relation: KeyRelation): string {
     case "clash":
       return "clashing";
   }
+}
+
+/**
+ * The 12 keys of `label`'s own mode, in Camelot wheel order starting at `label` itself (each step
+ * is a fifth, the most compatible move). A pure pitch shift can only reach keys of the same mode,
+ * so the key dropdown offers exactly these. Null when `label` is not a Camelot label.
+ */
+export function camelotWheelFrom(label: string): string[] | null {
+  const parsed = parseCamelot(label);
+  if (!parsed) return null;
+  const wheel: string[] = [];
+  for (let step = 0; step < 12; step += 1) {
+    wheel.push(camelotFromPc((parsed.pc + step * 7) % 12, parsed.major));
+  }
+  return wheel;
+}
+
+/**
+ * The key shift in semitones that turns key `from` into key `to` (same mode), taking the shortest
+ * way round the chromatic scale: -6..=6. Null when either label is malformed or the modes differ
+ * (a pitch shift cannot change major into minor).
+ */
+export function keyShiftBetween(from: string, to: string): number | null {
+  const a = parseCamelot(from);
+  const b = parseCamelot(to);
+  if (!a || !b || a.major !== b.major) return null;
+  let distance = (b.pc - a.pc) % 12;
+  if (distance > 6) distance -= 12;
+  if (distance < -6) distance += 12;
+  return distance;
 }

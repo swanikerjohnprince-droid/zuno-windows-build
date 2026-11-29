@@ -237,8 +237,9 @@ struct Deck {
     keylock: bool,
     /// Handle to the loaded track's `Keylock` stage; `None` until one is loaded.
     stretch: Option<Arc<KeylockControl>>,
-    /// Key shift in semitones (+ = sharper), applied on top of the tempo fader. Lives on the deck
-    /// like the fader, so it survives a transition with the track.
+    /// Key shift in semitones (+ = sharper), applied on top of the tempo fader. Pitch-only: the
+    /// chain speed stays `rate * tempo`. Lives on the deck like the fader, so it survives a
+    /// transition with the track.
     key_shift: f32,
     /// Total chain speed last pushed by `apply_speed` (track seconds per output second). What
     /// `speed_of` reports to `Seek`, so a seek lands where the track position says regardless of
@@ -275,23 +276,30 @@ impl Deck {
 
     /// Pushes the deck's tempo fader, keylock switch and key shift into the chain.
     ///
-    /// The key shift moves the pitch by 2^(shift/12). With keylock on and the *effective* stretch
-    /// tempo (`tempo / pitch`) inside the stretch range, the sink resamples at `rate * pitch` and
-    /// the `Keylock` stage consumes the recording at `tempo / pitch`: the chain still advances
-    /// `rate * tempo` per output second and only the pitch moves. Outside that range — or with
-    /// keylock off — the sink is told `rate * tempo * pitch` and rodio resamples, pitch coupled to
-    /// tempo, like a turntable.
+    /// The key shift moves the pitch by 2^(shift/12) and *never* the tempo: the sink resamples by
+    /// `pitch` and the `Keylock` stage takes the reciprocal as its tempo, so the chain always
+    /// advances `rate * tempo` per output second and only the pitch moves. Keylock decides only
+    /// whether the *fader* holds the pitch: on, the fader is the WSOLA tempo (pitch stays put);
+    /// off, it rides the sink's resampler and the pitch moves with speed, like a turntable.
+    /// Where the WSOLA range cannot take a stage's tempo, that stage is bypassed (tempo 1.0) and
+    /// the value rides the sink coupled, as before.
     fn apply_speed(&mut self, rate: f32) {
         let pitch = 2f32.powf(self.key_shift / 12.0);
-        let stretch_tempo = self.tempo / pitch;
-        let stretching = self.keylock
-            && self.stretch.is_some()
-            && (KEYLOCK_MIN_TEMPO..=KEYLOCK_MAX_TEMPO).contains(&stretch_tempo);
-        let control_tempo = if stretching { stretch_tempo } else { 1.0 };
+        let can_stretch =
+            |tempo: f32| self.stretch.is_some() && (KEYLOCK_MIN_TEMPO..=KEYLOCK_MAX_TEMPO).contains(&tempo);
+        let (control_tempo, sink_speed) = if self.keylock && can_stretch(self.tempo / pitch) {
+            // Fader on the WSOLA stage, key shift split across both stages: pitch-only.
+            (self.tempo / pitch, rate * pitch)
+        } else if can_stretch(1.0 / pitch) {
+            // Fader on the resampler (keylock off), key shift compensated by the WSOLA stage:
+            // still pitch-only, so the key never moves the tempo.
+            (1.0 / pitch, rate * self.tempo * pitch)
+        } else {
+            (1.0, rate * self.tempo * pitch)
+        };
         if let Some(control) = &self.stretch {
             control.set_tempo(control_tempo);
         }
-        let sink_speed = if stretching { rate * pitch } else { rate * self.tempo * pitch };
         let sink_speed = sink_speed.clamp(MIN_SPEED, MAX_SPEED);
         self.sink.set_speed(sink_speed);
         // Rodio's seek multiplies by the sink speed and the `Keylock` stage by its control
@@ -373,9 +381,8 @@ pub(crate) enum Command {
         active_keylock: bool,
         standby_keylock: bool,
     },
-    /// Sets each deck's key shift in semitones (+ = sharper), clamped to one octave. With keylock
-    /// on it moves only the pitch and leaves the tempo alone; with keylock off pitch and tempo
-    /// move together, like a turntable.
+    /// Sets each deck's key shift in semitones (+ = sharper), clamped to one octave. The shift
+    /// moves only the pitch; the tempo stays put whether keylock is on or off.
     SetDeckKeyShift {
         active_shift: f32,
         standby_shift: f32,

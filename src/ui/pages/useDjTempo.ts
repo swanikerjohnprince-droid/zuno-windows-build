@@ -21,6 +21,7 @@ import {
   KEYLOCK_STORAGE_KEY,
   KEY_SHIFT_STORAGE_KEY,
   TEMPO_RANGES,
+  camelotWheelFrom,
   clampKeyShift,
   clampPercent,
   doubleBpm,
@@ -28,6 +29,7 @@ import {
   halveBpm,
   heardBpm,
   keyRelation,
+  keyShiftBetween,
   parseBpmOverrides,
   parseKeyShift,
   parseKeylock,
@@ -147,6 +149,11 @@ export interface DeckTempoView {
   keyShift: number;
   /** The key actually sounding: the measured one moved by the shift, or null. */
   effectiveKey: string | null;
+  /**
+   * The keys the dropdown offers: the measured key's mode, in Camelot wheel order starting at the
+   * measured key. Null when the track has no measured key (the dropdown is disabled then).
+   */
+  keyOptions: string[] | null;
   notice: string | null;
 }
 
@@ -155,8 +162,12 @@ export interface DeckTempoActions {
   onRange: (range: TempoRange) => void;
   onSync: () => void;
   onKeylock: () => void;
-  /** Moves the deck's key shift by `delta` semitones (clamped to ±12). */
-  onKeyShift: (delta: number) => void;
+  /**
+   * Sets the deck's key from the dropdown: `label` is the Camelot key to sound (one of the view's
+   * `keyOptions`), null returns to the track's own key. The shift is derived from the labels, so it
+   * moves pitch only — never tempo.
+   */
+  onKeySelect: (label: string | null) => void;
   onTap: () => void;
   onHalve: () => void;
   onDouble: () => void;
@@ -266,15 +277,11 @@ export function useDjTempo({
   const bpmB = resolveBpm(waveformB.bpm, overrideB);
   const pctA = deckA ? (tempoByTrack[deckA.id] ?? 0) : 0;
   const pctB = deckB ? (tempoByTrack[deckB.id] ?? 0) : 0;
-  // Key shift moves the pitch by 2^(shift/12). With keylock off that also moves the tempo and the
-  // playhead (the resampler does both), so what is heard and the chain speed — what Deck B's local
-  // clock has to read — include it; with keylock on the time-stretch absorbs it and only the pitch
-  // moves, so the speed is just rate × fader.
-  const pitchA = keylock[0] ? 1 : Math.pow(2, keyShift[0] / 12);
-  const pitchB = keylock[1] ? 1 : Math.pow(2, keyShift[1] / 12);
-  const heardA = bpmA === null ? null : heardBpm(bpmA, pctA, globalRate) * pitchA;
-  const heardB = bpmB === null ? null : heardBpm(bpmB, pctB, globalRate) * pitchB;
-  const deckBRate = globalRate * tempoRatio(pctB) * pitchB;
+  // The key shift moves pitch only — the engine compensates on the time-stretch stage — so what is
+  // heard and Deck B's chain speed (what its local clock has to read) never include it.
+  const heardA = bpmA === null ? null : heardBpm(bpmA, pctA, globalRate);
+  const heardB = bpmB === null ? null : heardBpm(bpmB, pctB, globalRate);
+  const deckBRate = globalRate * tempoRatio(pctB);
 
   // Written in an effect, never during render: a ref assigned in the render body can be read one
   // render stale by a callback (output reset, deck load) that fires between the two.
@@ -396,11 +403,17 @@ export function useDjTempo({
     });
   };
 
-  const shiftKey = (side: "A" | "B", delta: number) => {
+  /**
+   * Sets the deck's key from the dropdown: `label` is the Camelot key to sound, null is the track's
+   * own. The shift is the shortest chromatic move between the measured key and the pick, so the
+   * engine shift moves pitch only and the tempo stays put.
+   */
+  const selectKey = (side: "A" | "B", label: string | null) => {
+    const measured = (side === "A" ? waveformA : waveformB).key;
+    const shift = label === null || measured === null ? 0 : keyShiftBetween(measured, label) ?? 0;
     setKeyShift((current) => {
       const next: [number, number] = [current[0], current[1]];
-      const index = side === "A" ? 0 : 1;
-      next[index] = clampKeyShift(next[index] + delta);
+      next[side === "A" ? 0 : 1] = clampKeyShift(shift);
       return next;
     });
   };
@@ -490,6 +503,7 @@ export function useDjTempo({
       keyConfidence: analysis.keyConfidence,
       keyShift: shift,
       effectiveKey: effectiveKeyOf(analysis, shift),
+      keyOptions: analysis.key === null ? null : camelotWheelFrom(analysis.key),
       notice: tempoNotice[side],
     };
   };
@@ -502,7 +516,7 @@ export function useDjTempo({
       onRange: changeTempoRange,
       onSync: () => syncDeck(side),
       onKeylock: () => toggleKeylock(side),
-      onKeyShift: (delta) => shiftKey(side, delta),
+      onKeySelect: (label) => selectKey(side, label),
       onTap: () => tapDeck(side),
       onHalve: () => {
         if (track && own !== null) setBpmOverride(track.id, halveBpm(own));

@@ -7,8 +7,6 @@ import { TrackArtwork } from "../components/TrackArtwork";
 import { cn } from "@/lib/utils";
 import { OUTPUT_RESET_EVENT } from "../settings/audioOutputDevice";
 import {
-  MAX_KEY_SHIFT,
-  MIN_KEY_SHIFT,
   RELIABLE_CONFIDENCE,
   RELIABLE_KEY_CONFIDENCE,
   TEMPO_RANGES,
@@ -16,6 +14,7 @@ import {
   formatPercent,
   heardBpm,
   keyRelationLabel,
+  snapPercent,
 } from "./djTempo";
 import { useDjTempo, type DeckTempoActions, type DeckTempoView, type WaveformStatus } from "./useDjTempo";
 import { Marquee } from "@/components/motion/marquee";
@@ -583,10 +582,8 @@ const TEMPO_BUTTON =
  * underneath it, so it is always clear what the fader is moving away from.
  */
 function TempoPanel({ side, view, actions }: { side: "A" | "B"; view: DeckTempoView; actions: DeckTempoActions }) {
-  // With keylock off the key shift rides the resampler with the tempo, so it also moves what is
-  // heard; with keylock on the time-stretch absorbs it and only the pitch moves.
-  const pitch = view.keylock ? 1 : Math.pow(2, view.keyShift / 12);
-  const heard = view.bpm === null ? null : heardBpm(view.bpm, view.percent, view.globalRate) * pitch;
+  // What is heard is track BPM × global rate × fader; a key shift moves pitch only, never tempo.
+  const heard = view.bpm === null ? null : heardBpm(view.bpm, view.percent, view.globalRate);
   const uncertain = view.bpm !== null && !view.overridden && view.confidence < RELIABLE_CONFIDENCE;
   const keyUncertain = view.key !== null && view.keyConfidence < RELIABLE_KEY_CONFIDENCE;
   return (
@@ -627,28 +624,30 @@ function TempoPanel({ side, view, actions }: { side: "A" | "B"; view: DeckTempoV
                 CHECK
               </span>
             )}
-            <div className="ml-auto flex shrink-0 gap-1">
-              <button
-                type="button"
-                onClick={() => actions.onKeyShift(-1)}
-                disabled={view.keyShift <= MIN_KEY_SHIFT}
-                title="One semitone flatter"
-                className={TEMPO_BUTTON}
+            <div className="ml-auto flex shrink-0 items-center gap-1">
+              <select
+                aria-label={`Deck ${side} key`}
+                value={view.effectiveKey ?? ""}
+                disabled={view.keyOptions === null}
+                onChange={(event) => actions.onKeySelect(event.target.value)}
+                title={
+                  view.keyOptions === null
+                    ? "No measured key for this track"
+                    : "Shift this deck's key (pitch only — the tempo stays put)"
+                }
+                className="h-7 max-w-24 truncate rounded-lg bg-muted px-1.5 text-[10px] font-bold disabled:cursor-not-allowed disabled:opacity-40"
               >
-                ♭
-              </button>
+                {view.keyOptions === null && <option value="">—</option>}
+                {(view.keyOptions ?? []).map((label) => (
+                  <option key={label} value={label}>
+                    {label}
+                    {label === view.key ? " (orig)" : ""}
+                  </option>
+                ))}
+              </select>
               <button
                 type="button"
-                onClick={() => actions.onKeyShift(1)}
-                disabled={view.keyShift >= MAX_KEY_SHIFT}
-                title="One semitone sharper"
-                className={TEMPO_BUTTON}
-              >
-                ♯
-              </button>
-              <button
-                type="button"
-                onClick={() => actions.onKeyShift(-view.keyShift)}
+                onClick={() => actions.onKeySelect(null)}
                 disabled={view.keyShift === 0}
                 title="Back to the track's own key"
                 className={TEMPO_BUTTON}
@@ -670,17 +669,26 @@ function TempoPanel({ side, view, actions }: { side: "A" | "B"; view: DeckTempoV
 
       <div className="mt-3 flex items-center gap-2">
         <span className="text-[10px] font-bold tracking-widest text-muted-foreground">TEMPO</span>
-        <input
-          aria-label={`Deck ${side} tempo`}
-          type="range"
-          min={-view.range}
-          max={view.range}
-          step={0.1}
-          value={view.percent}
-          onChange={(event) => actions.onPercent(Number(event.target.value))}
-          onDoubleClick={() => actions.onPercent(0)}
-          className="min-w-0 flex-1 accent-[var(--color-primary)]"
-        />
+        {/* The fader runs -range..+range, so the track's own tempo (0%) is exactly the midpoint — the
+            tick above the slider marks it, and the fader snaps onto it when dragged close. */}
+        <div className="relative min-w-0 flex-1">
+          <div
+            aria-hidden
+            title="Original tempo"
+            className="pointer-events-none absolute -top-1 left-1/2 h-1.5 w-0.5 -translate-x-1/2 rounded bg-primary"
+          />
+          <input
+            aria-label={`Deck ${side} tempo`}
+            type="range"
+            min={-view.range}
+            max={view.range}
+            step={0.1}
+            value={view.percent}
+            onChange={(event) => actions.onPercent(snapPercent(Number(event.target.value)))}
+            onDoubleClick={() => actions.onPercent(0)}
+            className="min-w-0 w-full accent-[var(--color-primary)]"
+          />
+        </div>
         <button
           type="button"
           onClick={actions.onSync}

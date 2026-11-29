@@ -4835,8 +4835,8 @@ fn native_audio_set_deck_keylock(
         .map_err(cache_error)
 }
 
-/// Sets each deck's key shift in semitones (+ = sharper). With keylock on it moves only the pitch
-/// and leaves the tempo alone; with keylock off pitch and tempo move together, like a turntable.
+/// Sets each deck's key shift in semitones (+ = sharper). The shift moves only the pitch; the
+/// tempo stays put whether keylock is on or off.
 #[tauri::command]
 fn native_audio_set_deck_key_shift(
     state: tauri::State<'_, audio::NativeAudio>,
