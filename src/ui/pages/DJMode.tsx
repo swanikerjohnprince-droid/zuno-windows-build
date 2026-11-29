@@ -22,8 +22,8 @@ import { Loader } from "@/components/motion/loader";
 import { logInternalError } from "../../internal/logging";
 import { CheckIcon, PlayIcon, PauseIcon, MusicNoteIcon, ArrowRightIcon, PlaylistAddIcon } from "@/ui/icons";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { scanLocalAudioPaths } from "../../player/localPlaylists";
+import { droppedPaths, droppedUrl } from "../droppedDataTransfer";
 
 /** Bounds for the operator-adjustable "MIX A → B" transition length, in seconds. */
 const MIN_TRANSITION_SEC = 1;
@@ -1050,11 +1050,12 @@ const QueueRow = memo(function QueueRow({
  * list — all three were the same list of the same tracks, differing only in which deck a click
  * sent it to. Now each row says so itself: an A and a B button, or drag the row onto a deck.
  *
- * Dragging is pointer-event based, like the sidebar's reordering, and deliberately not HTML5
- * drag-and-drop: with Tauri's file-drop handling left on (its default), WebView2 on Windows
- * never delivers the HTML5 drag events inside the page, and touch screens do not either. Pointer
- * events work in both. The drag position lives in this component, not in `DJMode`, so a drag does
- * not re-render the decks and their clocks on every pointer move.
+ * Dragging a row is pointer-event based, like the sidebar's reordering — touch screens do not
+ * fire HTML5 drags for them. External drops, by contrast, arrive as HTML5 drag events on this
+ * panel: the webview's own drag-drop handler is off (`dragDropEnabled` in tauri.conf.json),
+ * because with it on WebView2 swallows a browser link drag before any HTML5 event fires. The
+ * drag position lives in this component, not in `DJMode`, so a drag does not re-render the
+ * decks and their clocks on every pointer move.
  */
 const DjQueue = memo(function DjQueue({
   deckAId,
@@ -1066,6 +1067,7 @@ const DjQueue = memo(function DjQueue({
   onDragTarget,
   onAddLocalFiles,
   onDropFiles,
+  onDropLink,
 }: {
   deckAId: string | null;
   deckBId: string | null;
@@ -1077,51 +1079,50 @@ const DjQueue = memo(function DjQueue({
   onAddLocalFiles: () => void;
   /** OS files dropped onto this panel, already filtered to the ones worth scanning. */
   onDropFiles: (paths: string[]) => void;
+  /** A link dragged out of a browser onto this panel. */
+  onDropLink: (url: string) => void;
 }) {
   const queue = useStableQueue();
   const history = useStableHistory();
   const [view, setView] = useState<"queue" | "history">("queue");
-  /* True while an OS file drag hovers this panel, so the drop target is visible. */
-  const [fileDropHover, setFileDropHover] = useState(false);
+  /* True while an external drag (OS files or a browser link) hovers this panel. */
+  const [dropHover, setDropHover] = useState(false);
+  /* Enter/leave fire per child element, so the hover clears only when the panel is left. */
+  const dragDepthRef = useRef(0);
 
   /*
-   * OS file drop, via Tauri's webview drag-drop events rather than HTML5 drag events — with
-   * Tauri's file-drop handling on (its default), WebView2 on Windows never delivers the HTML5
-   * ones. Only drops landing inside this panel count; the payload position is physical pixels,
-   * so it is divided by the device pixel ratio before hit-testing in CSS pixels.
+   * External drops as HTML5 drag events on this panel. preventDefault on dragover is what
+   * makes the element a drop target at all. Files win over a URL: a file dragged out of a
+   * browser download page carries both, and the local file is the one worth queueing.
    */
-  useEffect(() => {
-    const overQueue = (position: { x: number; y: number }) => {
-      const scale = window.devicePixelRatio || 1;
-      return Boolean(
-        document
-          .elementFromPoint(position.x / scale, position.y / scale)
-          ?.closest<HTMLElement>("[data-dj-queue]"),
-      );
-    };
-
-    let unlisten: (() => void) | undefined;
-    void getCurrentWebview()
-      .onDragDropEvent((event) => {
-        const payload = event.payload;
-        if (payload.type === "leave") {
-          setFileDropHover(false);
-          return;
-        }
-        const inside = overQueue(payload.position);
-        if (payload.type === "drop") {
-          setFileDropHover(false);
-          // Folders are passed through too: local_audio_scan accepts them like the file dialog.
-          if (inside && payload.paths.length > 0) onDropFiles(payload.paths);
-          return;
-        }
-        setFileDropHover(inside);
-      })
-      .then((fn) => {
-        unlisten = fn;
-      });
-    return () => unlisten?.();
-  }, [onDropFiles]);
+  const handleDragEnter = (event: React.DragEvent) => {
+    event.preventDefault();
+    dragDepthRef.current += 1;
+    setDropHover(true);
+  };
+  const handleDragOver = (event: React.DragEvent) => {
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+    setDropHover(true);
+  };
+  const handleDragLeave = (event: React.DragEvent) => {
+    event.preventDefault();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) setDropHover(false);
+  };
+  const handleDrop = (event: React.DragEvent) => {
+    event.preventDefault();
+    dragDepthRef.current = 0;
+    setDropHover(false);
+    // Folders are passed through too: local_audio_scan accepts them like the file dialog.
+    const paths = droppedPaths(event.dataTransfer);
+    if (paths.length > 0) {
+      onDropFiles(paths);
+      return;
+    }
+    const url = droppedUrl(event.dataTransfer);
+    if (url) onDropLink(url);
+  };
   /* null = idle, string = the draft name being edited. */
   const [saveDraft, setSaveDraft] = useState<string | null>(null);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">("idle");
@@ -1254,14 +1255,19 @@ const DjQueue = memo(function DjQueue({
   return (
     <div
       data-dj-queue
+      title="Drop audio files or a link from your browser here to add to the queue"
+      onDragEnter={handleDragEnter}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
       className={cn(
         // Beside the decks (wide) the queue fills its quarter column's full height; stacked
         // (narrow) it keeps the old 30rem cap and the page scrolls.
         "relative flex max-h-[30rem] min-h-0 min-w-0 flex-1 flex-col rounded-2xl bg-card/60 p-4 @3xl/djmode:max-h-none",
-        fileDropHover && "ring-2 ring-primary",
+        dropHover && "ring-2 ring-primary",
       )}
     >
-      {fileDropHover && (
+      {dropHover && (
         <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center rounded-2xl bg-primary/15 text-xs font-bold tracking-widest text-primary">
           DROP TO ADD TO QUEUE
         </div>
@@ -1509,6 +1515,24 @@ export function DJMode({ session, playerController, onClose }: DJModeProps) {
   // playCuedTrack resolves and flips deckBPlaying.
   const deckBStartingRef = useRef(false);
 
+  /*
+   * Who started each deck's current playback: the crossfader ("xfader") or the deck's own play
+   * button ("manual"). The crossfader only ever pauses a deck it started itself, so a deck you
+   * started by hand keeps playing wherever the fader goes, and the play buttons keep their plain
+   * toggle behaviour. The origins are cleared whenever that deck stops or gets a new track.
+   */
+  const deckAOriginRef = useRef<"manual" | "xfader" | null>(null);
+  const deckBOriginRef = useRef<"manual" | "xfader" | null>(null);
+  useEffect(() => {
+    if (!deckBPlaying) deckBOriginRef.current = null;
+  }, [deckBPlaying]);
+  useEffect(() => {
+    deckAOriginRef.current = null;
+  }, [deckA?.id]);
+  useEffect(() => {
+    if (session.status !== "playing") deckAOriginRef.current = null;
+  }, [session.status]);
+
   // Tell the controller that this DJ surface owns a live standby deck. This prevents a normal
   // browse/search track change from tearing Deck B down while Split Mode remains open.
   const cleanupRef = useRef({ deckB, deckBPlaying, playerController });
@@ -1637,16 +1661,56 @@ export function DJMode({ session, playerController, onClose }: DJModeProps) {
     setDeckMixVolumes([volumeA, volumeB]);
     void playerController.setDjDeckVolumes(volumeA, volumeB);
 
-    // Like a professional DJ app, moving toward a silent prepared deck can start that deck.
+    /*
+     * Like a professional DJ app, moving the fader toward a silent prepared deck starts that
+     * deck: any position off full-A gives Deck B gain and starts it, any position off full-B gives
+     * Deck A gain and starts it. A deck that is already playing — however it got there — is left
+     * alone, and each crossfader start is tagged so only those starts get paused again below.
+     */
     if (deckB && normalized > 0 && !deckBPlaying && !deckBStartingRef.current) {
       deckBStartingRef.current = true;
+      deckBOriginRef.current = "xfader";
       void playerController.playCuedTrack(deckB, volumeB).then((started) => {
         if (!started) return;
         setDeckBPlaying(true);
         setDeckBStartedAt(djTempo.startedAtFor(deckBPosition));
+        // A fast drag can reach full-A before the start resolves; never let B play into that.
+        if (normalized === 0) {
+          void playerController.pauseCuedTrack(deckB).then((paused) => {
+            if (paused) {
+              setDeckBPlaying(false);
+              setDeckBStartedAt(null);
+            }
+          });
+        }
       }).finally(() => {
         deckBStartingRef.current = false;
       });
+    }
+    if (deckA && normalized < 1 && session.status !== "playing") {
+      deckAOriginRef.current = "xfader";
+      void playerController.playDjActive().then((started) => {
+        if (!started) return;
+        // Keep the engine at the fader's levels, the same as a manual Deck A start does.
+        void playerController.setDjDeckVolumes(volumeA, volumeB);
+        if (normalized === 1) void playerController.pauseDjActive();
+      });
+    }
+
+    /*
+     * Returning the fader fully to a deck pauses the other one — but only when the crossfader
+     * itself started it. A deck running from its own play button (or started anywhere else) is
+     * never touched here, so manual play is never overridden.
+     */
+    if (normalized === 0 && deckB && deckBPlaying && deckBOriginRef.current === "xfader") {
+      void playerController.pauseCuedTrack(deckB).then((paused) => {
+        if (!paused) return;
+        setDeckBPlaying(false);
+        setDeckBStartedAt(null);
+      });
+    }
+    if (normalized === 1 && session.status === "playing" && deckAOriginRef.current === "xfader") {
+      void playerController.pauseDjActive();
     }
   };
 
@@ -1671,10 +1735,13 @@ export function DJMode({ session, playerController, onClose }: DJModeProps) {
     if (isMixing) return;
     if (session.status === "playing") {
       await playerController.pauseDjActive();
+      // The status effect clears the origin once playback actually stops.
       return;
     }
     const started = await playerController.playDjActive();
     if (started) {
+      // A play-button start is manual: the crossfader must never pause this deck at full-B.
+      deckAOriginRef.current = "manual";
       // Preserve Deck B's live level when a replacement Deck A track is started.
       const [volumeA, volumeB] = deckMixVolumes;
       void playerController.setDjDeckVolumes(volumeA, volumeB);
@@ -1714,6 +1781,8 @@ export function DJMode({ session, playerController, onClose }: DJModeProps) {
     setDeckMixVolumes((current) => [current[0], volumeB]);
     const started = await playerController.playCuedTrack(deckB, volumeB);
     if (started) {
+      // A play-button start is manual: the crossfader must never pause this deck at full-A.
+      deckBOriginRef.current = "manual";
       setDeckBPlaying(true);
       setDeckBStartedAt(djTempo.startedAtFor(deckBPosition));
     }
@@ -1788,6 +1857,22 @@ export function DJMode({ session, playerController, onClose }: DJModeProps) {
       if (tracks.length) playerController.addTracksToQueue(tracks);
     } catch (error) {
       logInternalError("DJMode.dropFiles failed", error);
+    }
+  }, [playerController]);
+
+  /**
+   * A link dragged out of a browser onto the queue panel: resolved like a pasted link, and
+   * when it names a track that track goes on the queue ready to load on a deck. Anything else
+   * (playlists, artists, non-YouTube URLs) is ignored — the search box already opens those.
+   */
+  const handleDropLink = useCallback(async (url: string) => {
+    try {
+      const resolved = await libraryController.resolveLink(url);
+      if (!resolved || resolved.kind !== "track") return;
+      const track = await libraryController.getTrack(resolved.id);
+      playerController.addToQueue(track);
+    } catch (error) {
+      logInternalError("DJMode.dropLink failed", error);
     }
   }, [playerController]);
 
@@ -1870,6 +1955,7 @@ export function DJMode({ session, playerController, onClose }: DJModeProps) {
               onDragTarget={setDragTarget}
               onAddLocalFiles={handleAddLocalFiles}
               onDropFiles={handleDropFiles}
+              onDropLink={handleDropLink}
             />
           </div>
 
