@@ -15,9 +15,8 @@ import {
   subscribeFilesTabSources,
   type FilesTabSource,
 } from "./filesTabSources";
-import { TrackRow } from "../components/TrackRow";
+import { TrackCardGrid } from "../components/TrackCardGrid";
 import { useTrackContextMenu } from "../components/TrackContextMenu";
-import { useNowPlaying } from "../hooks/useNowPlaying";
 
 /** Mirrors `is_local_audio_file` on the Rust side. */
 const AUDIO_FILE_FILTER = {
@@ -32,6 +31,9 @@ const AUDIO_FILE_FILTER = {
  * filesTabSources; the Rust `local_audio_scan` reads their tags — the same pipeline as the DJ
  * queue's "add from PC" — and every row plays through the normal local-file path. The search box
  * filters that list client-side with the same matcher the global search uses for local files.
+ *
+ * Laid out like the home page: an h2 section header with the action buttons beside it, then
+ * the tracks as a grid of artwork cards (`TrackCardGrid`).
  */
 export function FilesPage({
   playerController,
@@ -45,8 +47,7 @@ export function FilesPage({
   const [isPicking, setIsPicking] = useState(false);
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
-  const { currentTrackId, isPlaying } = useNowPlaying();
-  const { openTrackMenu, openPlaylistPicker } = useTrackContextMenu();
+  const { openTrackMenu } = useTrackContextMenu();
 
   useEffect(() => subscribeFilesTabSources(() => setSources(getFilesTabSources())), []);
 
@@ -142,103 +143,7 @@ export function FilesPage({
   );
 
   return (
-    <div className="flex flex-col gap-6">
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <div className="flex flex-col gap-0.5">
-          <h1 className="text-3xl font-bold tracking-[-0.02em] text-foreground">Files</h1>
-          <p className="text-sm text-muted-foreground">
-            {debouncedQuery
-              ? `${visibleTracks.length} ${visibleTracks.length === 1 ? "result" : "results"} for “${debouncedQuery}”`
-              : sources.length === 0
-                ? "Audio files from your PC"
-                : `${tracks.length} ${tracks.length === 1 ? "track" : "tracks"} from ${sources.length} ${
-                    sources.length === 1 ? "source" : "sources"
-                  }`}
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          {visibleTracks.length > 0 && (
-            <button
-              type="button"
-              onClick={playAll}
-              className={cn(
-                actionButtonClass,
-                "bg-primary text-primary-foreground hover:text-primary-foreground hover:opacity-90",
-              )}
-            >
-              <PlayIcon size={15} aria-hidden="true" />
-              Play all
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={handlePickFiles}
-            disabled={isPicking}
-            className={actionButtonClass}
-          >
-            <MusicNoteIcon size={16} aria-hidden="true" />
-            Add files
-          </button>
-          <button
-            type="button"
-            onClick={handlePickFolder}
-            disabled={isPicking}
-            className={actionButtonClass}
-          >
-            <FolderAddIcon size={16} aria-hidden="true" />
-            Add folder
-          </button>
-        </div>
-      </header>
-
-      {sources.length > 0 && (
-        <div className="relative max-w-md">
-          <SearchIcon
-            size={16}
-            aria-hidden="true"
-            className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground"
-          />
-          <input
-            type="search"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search your files…"
-            aria-label="Search your files"
-            className="w-full rounded-full bg-card py-2 pl-10 pr-4 text-sm text-foreground ring-1 ring-border placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          />
-        </div>
-      )}
-
-      {sources.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2">
-          {sources.map((source) => (
-            <span
-              key={source.path}
-              title={source.path}
-              className="flex max-w-full items-center gap-1.5 rounded-full bg-card py-1 pl-3 pr-1 text-xs text-muted-foreground ring-1 ring-border"
-            >
-              {source.kind === "folder" ? (
-                <FolderIcon size={13} aria-hidden="true" />
-              ) : (
-                <MusicNoteIcon size={13} aria-hidden="true" />
-              )}
-              <span className="max-w-72 truncate">{source.path}</span>
-              <button
-                type="button"
-                aria-label={`Remove ${source.path}`}
-                onClick={() => removeFilesTabSource(source.path)}
-                className="grid size-5 shrink-0 place-items-center rounded-full hover:bg-background hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <CloseIcon size={12} aria-hidden="true" />
-              </button>
-            </span>
-          ))}
-        </div>
-      )}
-
-      {scanError && <p className="text-sm text-destructive">{scanError}</p>}
-
+    <div className="flex flex-col gap-8">
       {sources.length === 0 ? (
         <div className="flex h-full flex-col items-center justify-center gap-3 text-center">
           <span className="grid size-12 place-items-center rounded-full bg-card text-muted-foreground">
@@ -271,33 +176,115 @@ export function FilesPage({
           </div>
         </div>
       ) : (
-        <div className="flex flex-col gap-0.5">
+        <section className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-baseline gap-2">
+              <h2 className="text-xl font-semibold text-foreground">
+                {debouncedQuery ? `Results for “${debouncedQuery}”` : "Your files"}
+              </h2>
+              <span className="text-sm text-muted-foreground">
+                {debouncedQuery
+                  ? `${visibleTracks.length} ${visibleTracks.length === 1 ? "result" : "results"}`
+                  : `${tracks.length} ${tracks.length === 1 ? "track" : "tracks"} from ${sources.length} ${
+                      sources.length === 1 ? "source" : "sources"
+                    }`}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2">
+              {visibleTracks.length > 0 && (
+                <button
+                  type="button"
+                  onClick={playAll}
+                  className={cn(
+                    actionButtonClass,
+                    "bg-primary text-primary-foreground hover:text-primary-foreground hover:opacity-90",
+                  )}
+                >
+                  <PlayIcon size={15} aria-hidden="true" />
+                  Play all
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handlePickFiles}
+                disabled={isPicking}
+                className={actionButtonClass}
+              >
+                <MusicNoteIcon size={16} aria-hidden="true" />
+                Add files
+              </button>
+              <button
+                type="button"
+                onClick={handlePickFolder}
+                disabled={isPicking}
+                className={actionButtonClass}
+              >
+                <FolderAddIcon size={16} aria-hidden="true" />
+                Add folder
+              </button>
+            </div>
+          </div>
+
+          <div className="relative max-w-md">
+            <SearchIcon
+              size={16}
+              aria-hidden="true"
+              className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground"
+            />
+            <input
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Search your files…"
+              aria-label="Search your files"
+              className="w-full rounded-full bg-card py-2 pl-10 pr-4 text-sm text-foreground ring-1 ring-border placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {sources.map((source) => (
+              <span
+                key={source.path}
+                title={source.path}
+                className="flex max-w-full items-center gap-1.5 rounded-full bg-card py-1 pl-3 pr-1 text-xs text-muted-foreground ring-1 ring-border"
+              >
+                {source.kind === "folder" ? (
+                  <FolderIcon size={13} aria-hidden="true" />
+                ) : (
+                  <MusicNoteIcon size={13} aria-hidden="true" />
+                )}
+                <span className="max-w-72 truncate">{source.path}</span>
+                <button
+                  type="button"
+                  aria-label={`Remove ${source.path}`}
+                  onClick={() => removeFilesTabSource(source.path)}
+                  className="grid size-5 shrink-0 place-items-center rounded-full hover:bg-background hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <CloseIcon size={12} aria-hidden="true" />
+                </button>
+              </span>
+            ))}
+          </div>
+
+          {scanError && <p className="text-sm text-destructive">{scanError}</p>}
+
           {isScanning && visibleTracks.length === 0 ? (
             <p className="px-2 py-6 text-sm text-muted-foreground">Scanning…</p>
+          ) : visibleTracks.length > 0 ? (
+            <TrackCardGrid
+              tracks={visibleTracks}
+              onSelect={(track) => void playerController.playTrackById(track.id, visibleTracks)}
+              onContextMenu={(event, track) => openTrackMenu(event, track)}
+            />
           ) : (
-            visibleTracks.map((track, index) => (
-              <TrackRow
-                key={track.id}
-                track={track}
-                index={index}
-                showAlbum
-                isCurrent={currentTrackId === track.id}
-                isPlaying={isPlaying && currentTrackId === track.id}
-                onSelect={() => void playerController.playTrackById(track.id, visibleTracks)}
-                onContextMenu={(event) => openTrackMenu(event, track)}
-                onQuickAdd={() => openPlaylistPicker(track)}
-                onQuickAddToQueue={() => playerController.addToQueue(track)}
-              />
-            ))
-          )}
-          {!isScanning && visibleTracks.length === 0 && (
             <p className="px-2 py-6 text-sm text-muted-foreground">
               {debouncedQuery
                 ? `No files match “${debouncedQuery}”.`
                 : "No audio files found in these sources."}
             </p>
           )}
-        </div>
+        </section>
       )}
     </div>
   );
