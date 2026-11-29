@@ -5,8 +5,8 @@
  *   npm run check
  *
  * The point of the matcher is that a song answers to its title, its artist *and* its tags,
- * that exact beats prefix beats substring, and that the download URL is derived from the id
- * the index and the site's /download/<id> endpoint share.
+ * that exact beats prefix beats substring, and that the /download/<n> id comes from the
+ * song's row link — the site's download ids are their own sequence, not the index ids.
  */
 export {};
 
@@ -16,6 +16,7 @@ import {
   SHEMEN_TRACK_PREFIX,
   matchShemenSongs,
   parseShemenArtworkRows,
+  parseShemenDownloadIds,
   shemenDownloadUrl,
   shemenSongToTrack,
   shemenTrackId,
@@ -85,6 +86,11 @@ equal(
   "download url derives from the prefixed id",
 );
 equal(shemenDownloadUrl("452"), `${SHEMEN_BASE_URL}/download/452`, "bare numeric id also works");
+equal(
+  shemenDownloadUrl("shemen:452", 987),
+  `${SHEMEN_BASE_URL}/download/987`,
+  "the row's download id wins over the track id's number",
+);
 check(SHEMEN_TRACK_PREFIX === "shemen:", "the prefix is shemen:");
 
 // --- track mapping ----------------------------------------------------------------
@@ -97,6 +103,13 @@ equal(track.artist, "M83", "mapped artist");
 equal(track.durationSec, 299, "duration comes from p (seconds)");
 equal(track.artworkUrl, "https://x/art/a-sm.jpg", "artwork passes through");
 check(!("localPath" in track), "a shemen track carries no localPath");
+equal(track.downloadId, undefined, "no download id without row data");
+const trackWithDl = shemenSongToTrack(
+  song(452, "Acoustic Breeze", "M83", 90000),
+  "https://x/art/a-sm.jpg",
+  987,
+);
+equal(trackWithDl.downloadId, 987, "the row's download id passes through to the track");
 
 // --- artwork rows ------------------------------------------------------------------
 
@@ -112,3 +125,21 @@ equal(rows.get("101"), undefined, "row without art is skipped");
 equal(rows.size, 1, "only art rows are kept");
 equal(parseShemenArtworkRows(null).size, 0, "null payload yields empty map");
 equal(parseShemenArtworkRows({}).size, 0, "missing rows key yields empty map");
+
+// --- download ids (rows-en.json) ----------------------------------------------------
+
+const dlRows = parseShemenDownloadIds({
+  rows: {
+    "1": `<div class="row" data-id="1"><a class="row-dl" href="/download/1">dl</a></div>`,
+    "2": `<div class="row" data-id="2"><a class="row-dl" href="/download/3">dl</a></div>`,
+    "3": `<a href="/download/5">dl</a>`,
+    "9": `<div>no link here</div>`,
+    "bad": 42,
+  },
+});
+equal(dlRows.get("1"), 1, "row maps to its own download id");
+equal(dlRows.get("2"), 3, "download ids are their own sequence, not the index id");
+equal(dlRows.get("3"), 5, "later rows keep advancing the download sequence");
+equal(dlRows.size, 3, "rows without a download link are skipped");
+equal(parseShemenDownloadIds(null).size, 0, "null payload yields empty map");
+equal(parseShemenDownloadIds({}).size, 0, "missing rows key yields empty map");

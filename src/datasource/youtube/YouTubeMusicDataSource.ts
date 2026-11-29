@@ -6217,8 +6217,14 @@ export class YouTubeMusicDataSource extends DataSource {
     if (track.source === "shemen") {
       const cached = this.shemenStreamData.get(track.id);
       if (cached) return cached;
+      /*
+       * The /download/<n> id is not the track id's number — the site hands out extra ids to
+       * variant files — so resolve it through the rows mapping. This also covers tracks
+       * restored from a saved queue that predate their downloadId field.
+       */
+      const resolved = await getShemenTrackById(track.id);
       const payload = await invoke<NativeAudioSourcePayload>("fetch_audio_source", {
-        url: shemenDownloadUrl(track.id),
+        url: shemenDownloadUrl(track.id, resolved?.downloadId ?? track.downloadId),
         trackId: track.id,
         mimeType: "audio/mpeg",
       });

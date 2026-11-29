@@ -29,6 +29,14 @@ export interface Track {
   /** Carries an explicit-content badge. Absent means unknown, not "clean". */
   isExplicit?: boolean;
   localPath?: string;
+  /**
+   * shemenmusic.com only: the id its `/download/<n>` endpoint actually serves for this song.
+   * The site's download ids are a separate sequence from the search-index ids (a song with
+   * variant files owns several consecutive ids), so playback must use this, not the numeric
+   * part of `id`. Absent when the rows file has not loaded (or the track was restored from an
+   * old saved queue).
+   */
+  downloadId?: number;
 }
 
 export interface LyricLine {
