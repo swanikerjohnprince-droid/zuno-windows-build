@@ -16,7 +16,11 @@ import {
   type FilesTabSource,
 } from "./filesTabSources";
 import { TrackCardGrid } from "../components/TrackCardGrid";
+import { TrackViewToggle } from "../components/TrackViewToggle";
+import { TrackRow } from "../components/TrackRow";
 import { useTrackContextMenu } from "../components/TrackContextMenu";
+import { useNowPlaying } from "../hooks/useNowPlaying";
+import { useTrackListView } from "../settings/trackListView";
 
 /** Mirrors `is_local_audio_file` on the Rust side. */
 const AUDIO_FILE_FILTER = {
@@ -47,7 +51,9 @@ export function FilesPage({
   const [isPicking, setIsPicking] = useState(false);
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
-  const { openTrackMenu } = useTrackContextMenu();
+  const { openTrackMenu, openPlaylistPicker } = useTrackContextMenu();
+  const { currentTrackId, isPlaying } = useNowPlaying();
+  const [view] = useTrackListView();
 
   useEffect(() => subscribeFilesTabSources(() => setSources(getFilesTabSources())), []);
 
@@ -192,6 +198,7 @@ export function FilesPage({
             </div>
 
             <div className="flex items-center gap-2">
+              <TrackViewToggle />
               {visibleTracks.length > 0 && (
                 <button
                   type="button"
@@ -272,11 +279,30 @@ export function FilesPage({
           {isScanning && visibleTracks.length === 0 ? (
             <p className="px-2 py-6 text-sm text-muted-foreground">Scanning…</p>
           ) : visibleTracks.length > 0 ? (
-            <TrackCardGrid
-              tracks={visibleTracks}
-              onSelect={(track) => void playerController.playTrackById(track.id, visibleTracks)}
-              onContextMenu={(event, track) => openTrackMenu(event, track)}
-            />
+            view === "grid" ? (
+              <TrackCardGrid
+                tracks={visibleTracks}
+                onSelect={(track) => void playerController.playTrackById(track.id, visibleTracks)}
+                onContextMenu={(event, track) => openTrackMenu(event, track)}
+              />
+            ) : (
+              <div className="flex flex-col gap-0.5">
+                {visibleTracks.map((track, index) => (
+                  <TrackRow
+                    key={track.id}
+                    track={track}
+                    index={index}
+                    showAlbum
+                    isCurrent={currentTrackId === track.id}
+                    isPlaying={isPlaying && currentTrackId === track.id}
+                    onSelect={() => void playerController.playTrackById(track.id, visibleTracks)}
+                    onContextMenu={(event) => openTrackMenu(event, track)}
+                    onQuickAdd={() => openPlaylistPicker(track)}
+                    onQuickAddToQueue={() => playerController.addToQueue(track)}
+                  />
+                ))}
+              </div>
+            )
           ) : (
             <p className="px-2 py-6 text-sm text-muted-foreground">
               {debouncedQuery

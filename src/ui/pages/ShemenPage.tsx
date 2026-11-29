@@ -6,7 +6,11 @@ import type { PlayerControllerActions } from "../../player/playerStore";
 import { popularShemenTracks, searchShemenTracks } from "../../player/shemenSearch";
 import { logInternalError } from "../../internal/logging";
 import { TrackCardGrid } from "../components/TrackCardGrid";
+import { TrackViewToggle } from "../components/TrackViewToggle";
+import { TrackRow } from "../components/TrackRow";
 import { useTrackContextMenu } from "../components/TrackContextMenu";
+import { useNowPlaying } from "../hooks/useNowPlaying";
+import { useTrackListView } from "../settings/trackListView";
 
 /**
  * The "Shemen Music" tab: royalty-free instrumentals from shemenmusic.com.
@@ -32,6 +36,8 @@ export function ShemenPage({
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const { openTrackMenu } = useTrackContextMenu();
+  const { currentTrackId, isPlaying } = useNowPlaying();
+  const [view] = useTrackListView();
 
   useEffect(() => {
     const handle = setTimeout(() => setDebouncedQuery(query.trim()), 200);
@@ -90,19 +96,22 @@ export function ShemenPage({
             </span>
           </div>
 
-          {tracks.length > 0 && (
-            <button
-              type="button"
-              onClick={playAll}
-              className={cn(
-                actionButtonClass,
-                "bg-primary text-primary-foreground hover:text-primary-foreground hover:opacity-90",
-              )}
-            >
-              <PlayIcon size={15} aria-hidden="true" />
-              Play all
-            </button>
-          )}
+          <div className="flex items-center gap-2">
+            <TrackViewToggle />
+            {tracks.length > 0 && (
+              <button
+                type="button"
+                onClick={playAll}
+                className={cn(
+                  actionButtonClass,
+                  "bg-primary text-primary-foreground hover:text-primary-foreground hover:opacity-90",
+                )}
+              >
+                <PlayIcon size={15} aria-hidden="true" />
+                Play all
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="relative max-w-md">
@@ -126,11 +135,28 @@ export function ShemenPage({
         {isLoading && tracks.length === 0 ? (
           <p className="px-2 py-6 text-sm text-muted-foreground">Loading shemenmusic.com…</p>
         ) : tracks.length > 0 ? (
-          <TrackCardGrid
-            tracks={tracks}
-            onSelect={(track) => void playerController.playTrackById(track.id, tracks)}
-            onContextMenu={(event, track) => openTrackMenu(event, track)}
-          />
+          view === "grid" ? (
+            <TrackCardGrid
+              tracks={tracks}
+              onSelect={(track) => void playerController.playTrackById(track.id, tracks)}
+              onContextMenu={(event, track) => openTrackMenu(event, track)}
+            />
+          ) : (
+            <div className="flex flex-col gap-0.5">
+              {tracks.map((track, index) => (
+                <TrackRow
+                  key={track.id}
+                  track={track}
+                  index={index}
+                  isCurrent={currentTrackId === track.id}
+                  isPlaying={isPlaying && currentTrackId === track.id}
+                  onSelect={() => void playerController.playTrackById(track.id, tracks)}
+                  onContextMenu={(event) => openTrackMenu(event, track)}
+                  onQuickAddToQueue={() => playerController.addToQueue(track)}
+                />
+              ))}
+            </div>
+          )
         ) : !error ? (
           <div className="flex flex-col items-center justify-center gap-3 py-10 text-center">
             <span className="grid size-12 place-items-center rounded-full bg-card text-muted-foreground">
