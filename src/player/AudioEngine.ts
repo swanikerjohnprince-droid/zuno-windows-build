@@ -923,7 +923,10 @@ export class AudioEngine {
     source: RustAudioSource,
     durationSec: number,
   ): Promise<void> {
-    if (!this.useRustAudio || !trackId || trackId === this.rustTrackId) return;
+    // The active deck's own track id is allowed here: the same song on both decks is a real
+    // DJ load, and Rust addresses decks by slot (active/standby), never by track id, so a
+    // standby holding the same track as the active deck is unambiguous.
+    if (!this.useRustAudio || !trackId) return;
     if (this.rustStandbyTrackId === trackId) return;
 
     routeRustEnded();

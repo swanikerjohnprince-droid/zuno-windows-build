@@ -20,7 +20,7 @@ import { useDjTempo, type DeckTempoActions, type DeckTempoView, type WaveformSta
 import { Marquee } from "@/components/motion/marquee";
 import { Loader } from "@/components/motion/loader";
 import { logInternalError } from "../../internal/logging";
-import { CheckIcon, PlayIcon, PauseIcon, MusicNoteIcon, ArrowRightIcon, PlaylistAddIcon } from "@/ui/icons";
+import { CheckIcon, PlayIcon, PauseIcon, MusicNoteIcon, ArrowRightIcon, PlaylistAddIcon, TrashIcon } from "@/ui/icons";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { scanLocalAudioPaths } from "../../player/localPlaylists";
 import { droppedPaths, droppedUrl } from "../droppedDataTransfer";
@@ -963,6 +963,7 @@ const QueueRow = memo(function QueueRow({
   onPress,
   onLoadA,
   onLoadB,
+  onRemove,
 }: {
   track: Track;
   index: number;
@@ -972,8 +973,12 @@ const QueueRow = memo(function QueueRow({
   onPress: (event: React.PointerEvent<HTMLElement>, track: Track) => void;
   onLoadA: (track: Track) => void;
   onLoadB: (track: Track) => void;
+  /** Queue view only: drops this row's track from the queue. */
+  onRemove?: (index: number) => void;
 }) {
-  const status = isA ? (playing ? "PLAYING" : "LOADED") : isB ? "CUED" : null;
+  // One track may ride both decks at once, so A+B is its own badge; alone on A it is
+  // PLAYING/LOADED, alone on B just CUED.
+  const status = isA && isB ? "A+B" : isA ? (playing ? "PLAYING" : "LOADED") : isB ? "CUED" : null;
   return (
     <div
       onPointerDown={(event) => onPress(event, track)}
@@ -1002,7 +1007,8 @@ const QueueRow = memo(function QueueRow({
       <span className="w-5 text-center text-[10px] font-bold text-muted-foreground">{index + 1}</span>
       <TrackArtwork artworkUrl={track.artworkUrl} className="size-9 rounded-lg" size={48} iconSize={15} />
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-xs font-medium">{track.title}</span>
+        {/* Same scrolling treatment as the deck titles: a long title scrolls instead of clipping. */}
+        <ScrollingText className="block text-xs font-medium">{track.title}</ScrollingText>
         <span className="block truncate text-[10px] text-muted-foreground">{track.artist}</span>
       </span>
       {status && <span className="text-[9px] font-bold text-primary">{status}</span>}
@@ -1024,22 +1030,35 @@ const QueueRow = memo(function QueueRow({
         </button>
         <button
           type="button"
-          // A track cannot be on both decks: the one on Deck A is not offered to Deck B.
-          disabled={isA || isB}
+          // The same song may sit on both decks — that is a deliberate load — so only
+          // "already on B" disables this.
+          disabled={isB}
           onClick={() => onLoadB(track)}
           aria-label={`Load ${track.title} on Deck B`}
-          title={isA ? "This track is on Deck A" : isB ? "Already on Deck B" : "Load on Deck B"}
+          title={isB ? "Already on Deck B" : "Load on Deck B"}
           className={cn(
             DECK_BUTTON,
             isB
               ? "bg-primary text-primary-foreground"
-              : isA
-                ? "cursor-not-allowed bg-muted/40 text-muted-foreground/40"
-                : "bg-muted text-muted-foreground hover:bg-primary hover:text-primary-foreground",
+              : "bg-muted text-muted-foreground hover:bg-primary hover:text-primary-foreground",
           )}
         >
           B
         </button>
+        {onRemove && (
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              onRemove(index);
+            }}
+            aria-label={`Remove ${track.title} from the queue`}
+            title="Remove from queue"
+            className="grid size-7 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+          >
+            <TrashIcon size={13} aria-hidden="true" />
+          </button>
+        )}
       </div>
     </div>
   );
@@ -1068,6 +1087,7 @@ const DjQueue = memo(function DjQueue({
   onAddLocalFiles,
   onDropFiles,
   onDropLink,
+  onRemove,
 }: {
   deckAId: string | null;
   deckBId: string | null;
@@ -1081,6 +1101,8 @@ const DjQueue = memo(function DjQueue({
   onDropFiles: (paths: string[]) => void;
   /** A link dragged out of a browser onto this panel. */
   onDropLink: (url: string) => void;
+  /** Drops the queue row at this index. Queue view only — history rows have no trash. */
+  onRemove: (index: number) => void;
 }) {
   const queue = useStableQueue();
   const history = useStableHistory();
@@ -1130,7 +1152,11 @@ const DjQueue = memo(function DjQueue({
   const teardownRef = useRef<(() => void) | null>(null);
 
   // History is stored oldest-first; the panel reads it newest-first, like the History page.
-  const list = view === "queue" ? queue : [...history].reverse();
+  // The song playing right now is history's newest entry and still sits in the queue, so the
+  // history view leaves it out — showing it in both lists at once reads as a duplicate.
+  const historyNewestFirst = [...history].reverse();
+  if (historyNewestFirst[0]?.id === deckAId) historyNewestFirst.shift();
+  const list = view === "queue" ? queue : historyNewestFirst;
 
   /*
    * Saves whichever list is showing — the queue, or the songs the queue has already played —
@@ -1390,6 +1416,7 @@ const DjQueue = memo(function DjQueue({
             onPress={onPress}
             onLoadA={onLoadA}
             onLoadB={onLoadB}
+            onRemove={view === "queue" ? onRemove : undefined}
           />
         ))}
         {!list.length && (
@@ -1591,7 +1618,9 @@ export function DJMode({ session, playerController, onClose }: DJModeProps) {
   // rather than copied into local state, so loading a song anywhere in Zuno immediately updates
   // the DJ deck.
   useEffect(() => {
-    if (!deckB || deckB.id === deckA?.id) {
+    // Deck B refills itself only when empty — never because it holds the same track as
+    // Deck A, since the same song on both decks is a deliberate load, not a conflict.
+    if (!deckB) {
       const replacement = queue.find((track) => track.id !== deckA?.id) ?? null;
       setDeckB(replacement);
       setDeckBPlaying(false);
@@ -1807,14 +1836,9 @@ export function DJMode({ session, playerController, onClose }: DJModeProps) {
     void playerController.loadTrack(track, true);
     setDeckAPosition(0);
   }, [playerController]);
-  // A track cannot be on both decks; if the very same track were sent to Deck B while it is on
-  // Deck A, the "keep Deck B different" effect would immediately swap it for something else,
-  // which would look like the load silently doing the wrong thing. Read through a ref so the
-  // callback keeps one identity and the memoised queue rows are not re-rendered by it.
-  const deckAIdRef = useRef<string | null>(null);
-  deckAIdRef.current = deckA?.id ?? null;
+  // The same track may be loaded on both decks — that is a deliberate load, not a mistake —
+  // so Deck B accepts any row, including Deck A's own.
   const loadOnDeckB = useCallback((track: Track) => {
-    if (track.id === deckAIdRef.current) return;
     selectDeckB(track);
   }, [selectDeckB]);
 
@@ -1875,6 +1899,14 @@ export function DJMode({ session, playerController, onClose }: DJModeProps) {
       logInternalError("DJMode.dropLink failed", error);
     }
   }, [playerController]);
+
+  /** A queue row's trash button: drop the track at this index from the queue. */
+  const handleRemoveFromQueue = useCallback(
+    (index: number) => {
+      playerController.removeFromQueueAt(index);
+    },
+    [playerController],
+  );
 
   /**
    * The headline DJ move: hand playback from the active deck straight to the cued Deck B over
@@ -1956,6 +1988,7 @@ export function DJMode({ session, playerController, onClose }: DJModeProps) {
               onAddLocalFiles={handleAddLocalFiles}
               onDropFiles={handleDropFiles}
               onDropLink={handleDropLink}
+              onRemove={handleRemoveFromQueue}
             />
           </div>
 
