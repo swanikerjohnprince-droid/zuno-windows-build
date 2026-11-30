@@ -216,6 +216,9 @@ function DeckWaveform({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
+  // Mirror for the rAF loop below, which must not read state directly.
+  const sizeRef = useRef(size);
+  sizeRef.current = size;
   const draggingRef = useRef(false);
   // Active pointers on the strip, so a two-finger pinch can zoom instead of seek.
   const pointersRef = useRef(new Map<number, { x: number; y: number }>());
@@ -268,9 +271,18 @@ function DeckWaveform({
       const est = playingRef.current
         ? Math.max(0, Math.min(durationRef.current, c.value + ((now - c.at) / 1000) * c.rate))
         : c.value;
-      // Commit-gated: identical values already bail out, but 60 fps of sub-pixel moves still
-      // re-rendered the strip every frame while playing — only commit a visible 0.05 s step.
-      setLivePosition((previous) => (Math.abs(est - previous) >= 0.05 ? est : previous));
+      /*
+       * Commit-gated by pixels, not seconds: the visible window is duration/zoom wide across
+       * size.w px, so px/sec = size.w * zoom / duration — a fixed 0.05 s threshold is
+       * sub-pixel at low zoom but a ~13 px jump at zoom 64 on an 800 px strip over a 200 s
+       * track, which is exactly the choppiness this loop exists to avoid. Committing only
+       * once the playhead has moved one full pixel keeps sub-pixel moves free and never
+       * skips a visible step, at any zoom.
+       */
+      const duration = durationRef.current;
+      const pxPerSec = duration > 0 ? (sizeRef.current.w * zoomRef.current) / duration : 0;
+      const minStepSec = pxPerSec > 0 ? 1 / pxPerSec : 0;
+      setLivePosition((previous) => (minStepSec === 0 || Math.abs(est - previous) >= minStepSec ? est : previous));
       raf = requestAnimationFrame(loop);
     };
     raf = requestAnimationFrame(loop);
