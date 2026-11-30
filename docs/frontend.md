@@ -279,9 +279,9 @@ scan (the reference dumps in there are full of class names the app never uses).
   what the vendored beUI components are written against: `--color-background`, `--color-foreground`,
   `--color-card`, `--color-popover`, `--color-muted` / `--color-muted-foreground`, `--color-border`,
   `--color-input`, `--color-ring`, `--color-destructive`, `--color-secondary`, `--color-primary`.
-- The palette is **neutral shadcn surfaces + the app's `#ff0033` as `--color-primary`**. Red is an
+- The palette is **neutral shadcn surfaces + the app's `#ff00ff` as `--color-primary`**. Fuchsia is an
   accent only — `bg-primary` / `text-primary` for play state, active tabs and primary actions,
-  never for large surfaces. It stays `#ff0033` in both themes: it's the brand accent, not a surface.
+  never for large surfaces. It stays `#ff00ff` in both themes: it's the brand accent, not a surface.
 - **Never put `backdrop-blur` on an opaque background.** `--color-background`, `--color-card` and
   `--color-popover` have no alpha in either theme, so a backdrop filter behind them costs a
   composited layer and a blur pass to render something nothing can see through. Seven always-on
