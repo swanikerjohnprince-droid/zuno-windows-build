@@ -3267,6 +3267,20 @@ fn find_media_buffer(url: &str) -> Option<(Arc<Mutex<MediaBuffer>>, String)> {
     Some((Arc::clone(&item.buffer), item.mime_type.clone()))
 }
 
+/**
+ * Whether a media-server URL still resolves to a published body.
+ *
+ * The server evicts its coldest entries beyond `MEDIA_SERVER_MAX_ITEMS`, so a loopback URL handed
+ * out by `fetch_audio_source` can be gone by the time a track is replayed — Rust then refuses the
+ * load ("no longer published") and an `<audio>` element gets a 404, both surfacing to the user
+ * as "Playback failed". Callers ask this before reusing a cached loopback URL and re-publish
+ * (re-download) when it is gone.
+ */
+#[tauri::command]
+fn media_source_published(url: String) -> bool {
+    find_media_buffer(&url).is_some()
+}
+
 /// True once a fill's slot has moved on to a newer load. `None` opts out, for the media-server
 /// (`<audio>`) path, which has no load slots to be superseded in.
 fn load_superseded(slot: Option<(usize, u64)>) -> bool {
@@ -5849,6 +5863,7 @@ pub fn run() {
             open_current_log,
             fetch_audio_bytes,
             fetch_audio_source,
+            media_source_published,
             offline_audio_save,
             offline_audio_source,
             offline_audio_has,

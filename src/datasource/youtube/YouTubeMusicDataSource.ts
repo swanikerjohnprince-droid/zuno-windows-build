@@ -6216,7 +6216,19 @@ export class YouTubeMusicDataSource extends DataSource {
      */
     if (track.source === "shemen") {
       const cached = this.shemenStreamData.get(track.id);
-      if (cached) return cached;
+      /*
+       * The media server keeps only a few published bodies and evicts the coldest, so a cached
+       * loopback URL can point at an evicted item by the time the track is (re)played — Rust
+       * then refuses the load and the <audio> element gets a 404, both surfacing as
+       * "Playback failed". Ask whether the item is still published; when it is not, fall
+       * through and download again, which re-publishes it with a fresh recency.
+       */
+      if (
+        cached?.sourceUrl
+        && (await invoke<boolean>("media_source_published", { url: cached.sourceUrl }))
+      ) {
+        return cached;
+      }
       /*
        * The /download/<n> id is not the track id's number — the site hands out extra ids to
        * variant files — so resolve it through the rows mapping. This also covers tracks
