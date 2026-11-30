@@ -22,7 +22,7 @@
   --color-muted-foreground: oklch(0.708 0 0);
 
   /* Brand accent — the one colour carried over from the old identity. */
-  --color-primary: #ff0033;
+  --color-primary: #ff00ff;
   --color-primary-foreground: oklch(0.985 0 0);
 
   --color-secondary: oklch(0.269 0 0);
@@ -33,7 +33,7 @@
 
   --color-border: oklch(1 0 0 / 10%);
   --color-input: oklch(1 0 0 / 15%);
-  --color-ring: #ff0033;
+  --color-ring: #ff00ff;
 
   --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono",
     monospace;

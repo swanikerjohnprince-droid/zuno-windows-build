@@ -400,7 +400,7 @@ function DeckWaveform({
       const styles = getComputedStyle(canvas);
       colorsRef.current = {
         key: themeKey,
-        played: styles.getPropertyValue("--color-primary").trim() || "#ff0033",
+        played: styles.getPropertyValue("--color-primary").trim() || "#ff00ff",
         unplayed: styles.getPropertyValue("--color-muted-foreground").trim() || "#888",
       };
     }
