@@ -66,10 +66,24 @@ equal(ranked[2].id, 3, "substring match ranks last");
 const tie = matchShemenSongs([song(5, "Dream", "X", 10), song(6, "Dream", "Y", 500)], "dream");
 equal(tie[0].id, 6, "equal scores break on play count");
 
+// --- typo tolerance ----------------------------------------------------------------
+
+equal(matchShemenSongs(songs, "acoustic breez").map((s) => s.id).join(","), "452", "typo in the last word still finds the title");
+equal(matchShemenSongs(songs, "electrik dreams").map((s) => s.id).join(","), "777", "misspelled first word still matches");
+equal(matchShemenSongs(songs, "yirum").map((s) => s.id).join(","), "888", "dropped letter in the artist still matches");
+equal(matchShemenSongs(songs, "synthwav").map((s) => s.id).join(","), "777", "typo in a tag still matches");
+equal(matchShemenSongs(songs, "cafe del mr").map((s) => s.id).join(","), "101", "typo in one word of a phrase still matches");
+const typoRanked = matchShemenSongs(
+  [song(1, "Piano Morning", "Yiruma"), song(2, "Piano Mornin", "X")],
+  "piano morning",
+);
+equal(typoRanked.length, 2, "the typo'd title is still found");
+equal(typoRanked[0].id, 1, "exact match still outranks its typo'd twin");
+
 // --- guards --------------------------------------------------------------------
 
 equal(matchShemenSongs(songs, "   ").length, 0, "blank query matches nothing");
-equal(matchShemenSongs(songs, "zzzz-nothing").length, 0, "no match returns empty");
+equal(matchShemenSongs(songs, "zzzz-nothing").length, 0, "nonsense query still matches nothing");
 equal(matchShemenSongs([], "dream").length, 0, "empty index returns empty");
 
 const many = Array.from({ length: 30 }, (_, i) => song(1000 + i, `Track ${i}`, "Various"));

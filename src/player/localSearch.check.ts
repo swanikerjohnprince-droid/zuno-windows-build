@@ -80,10 +80,28 @@ const ranked = matchLocalTracks(
 equal(ranked[0].id, "x", "exact match ranks first");
 equal(ranked[1].id, "y", "prefix match ranks second");
 
+// --- typo tolerance ----------------------------------------------------------------
+
+equal(matchLocalTracks(tracks, "midnight cty").map((t) => t.id).join(","), "a", "one-letter typo in a word still finds the title");
+equal(matchLocalTracks(tracks, "sandstrom").map((t) => t.id).join(","), "d", "misspelled title still matches");
+equal(matchLocalTracks(tracks, "daft punq").map((t) => t.id).join(","), "c", "typo in the artist name still matches");
+equal(matchLocalTracks(tracks, "cafe del mr").map((t) => t.id).join(","), "b", "typo in one word of a phrase still matches");
+equal(matchLocalTracks(tracks, "cool-song").map((t) => t.id).join(","), "e", "typo'd file name still matches the untagged file");
+const fuzzy = localMatchScore("Sandstorm", "sandstrom");
+check(fuzzy > 0 && fuzzy < 1, "fuzzy score sits strictly below every exact tier");
+check(localMatchScore("Sandstorm", "sand") === 3, "prefix match still outranks fuzzy");
+const typoRanked = matchLocalTracks(
+  [localTrack("p1", "Piano Morning"), localTrack("p2", "Piano Mornin")],
+  "piano morning",
+);
+equal(typoRanked.length, 2, "the typo'd title is still found");
+equal(typoRanked[0].id, "p1", "exact match still outranks its typo'd twin");
+equal(localMatchScore("abc", "abd"), 0, "queries shorter than 4 chars get no fuzzy tier");
+
 // --- guards --------------------------------------------------------------------
 
 equal(matchLocalTracks(tracks, "   ").length, 0, "blank query matches nothing");
-equal(matchLocalTracks(tracks, "zzzz-nothing").length, 0, "no match returns empty");
+equal(matchLocalTracks(tracks, "zzzz-nothing").length, 0, "nonsense query still matches nothing");
 equal(matchLocalTracks([], "midnight").length, 0, "empty index returns empty");
 
 const many = Array.from({ length: 20 }, (_, i) => localTrack(`t${i}`, `Song number ${i}`));
