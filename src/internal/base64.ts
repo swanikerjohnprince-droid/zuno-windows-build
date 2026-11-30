@@ -16,7 +16,10 @@ export function toBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-export function fromBase64(base64: string): Uint8Array {
+// Uint8Array<ArrayBuffer>, not the default ArrayBufferLike: TS 7's DOM lib only accepts
+// Uint8Array<ArrayBuffer> as BodyInit, and `new Uint8Array(length)` always allocates a
+// real ArrayBuffer, so the narrower type is accurate, not a cast.
+export function fromBase64(base64: string): Uint8Array<ArrayBuffer> {
   const binary = atob(base64);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i += 1) {
