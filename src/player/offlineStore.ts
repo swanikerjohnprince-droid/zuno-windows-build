@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useCallback, useRef, useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Track } from "../datasource/types";
@@ -199,12 +199,17 @@ export function startOfflineProgressFeed(): void {
   });
 }
 
-export function getOfflineStatus(trackId: string): OfflineStatus {
+/** Pure form of `getOfflineStatus`, so a selector can derive a row's status from the state arg. */
+export function selectOfflineStatus(state: OfflineState, trackId: string): OfflineStatus {
   if (state.entries[trackId]) return "ready";
   if (state.downloadingId === trackId) return "downloading";
   if (state.queued.includes(trackId)) return "queued";
   if (state.failed[trackId]) return "failed";
   return "absent";
+}
+
+export function getOfflineStatus(trackId: string): OfflineStatus {
+  return selectOfflineStatus(state, trackId);
 }
 
 export function isTrackDownloaded(trackId: string): boolean {
@@ -388,4 +393,40 @@ export function getOfflineState(): OfflineState {
 
 export function useOfflineState(): OfflineState {
   return useSyncExternalStore(subscribe, getOfflineState, getOfflineState);
+}
+
+/**
+ * Selector sibling of `useOfflineState`, with the same cached-snapshot semantics as the player
+ * store's `useStoreSelector`.
+ *
+ * Rust streams `offline-download-progress` per chunk, and each event builds a new state object —
+ * a whole-state subscription re-rendered every subscriber (every track row's download badge, the
+ * downloads panel, the title bar) many times a second during one download. Selecting the one or
+ * two fields a component reads keeps that to real changes.
+ */
+export function useOfflineSelector<T>(
+  select: (state: OfflineState) => T,
+  isEqual: (a: T, b: T) => boolean = Object.is,
+): T {
+  const selectRef = useRef(select);
+  selectRef.current = select;
+  const isEqualRef = useRef(isEqual);
+  isEqualRef.current = isEqual;
+  const cacheRef = useRef<{ state: OfflineState; value: T } | null>(null);
+
+  const getSnapshot = useCallback(() => {
+    const next = getOfflineState();
+    const cached = cacheRef.current;
+    if (cached && Object.is(cached.state, next)) return cached.value;
+
+    const value = selectRef.current(next);
+    if (cached && isEqualRef.current(cached.value, value)) {
+      cacheRef.current = { state: next, value: cached.value };
+      return cached.value;
+    }
+    cacheRef.current = { state: next, value };
+    return value;
+  }, []);
+
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }

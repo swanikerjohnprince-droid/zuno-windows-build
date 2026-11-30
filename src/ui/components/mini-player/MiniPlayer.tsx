@@ -87,8 +87,8 @@ const HOVER_MARGIN_Y = 8;
  */
 const HOVER_RELEASE_SLACK = 6;
 const COLLAPSE_GRACE_MS = 0;
-/** How often the cached window rect is re-read as a safety net (poll ticks). */
-const WINDOW_RECT_REFRESH_TICKS = 20;
+/** How often the cached window rect is re-read as a safety net (poll ticks; ~1 s at 100 ms). */
+const WINDOW_RECT_REFRESH_TICKS = 10;
 const RIGHT_MOUSE_BUTTON = 2;
 const LEFT_MOUSE_BUTTON = 0;
 const INTERACTIVE_SELECTOR = "button, input, a, [role='button']";
@@ -425,6 +425,12 @@ export default function MiniPlayer() {
     const poll = async () => {
       if (!running) return;
 
+      // A hidden window cannot be hovered: skip the cursor/rect IPC pair, poll slower.
+      if (document.visibilityState === "hidden") {
+        timer = setTimeout(poll, 500);
+        return;
+      }
+
       try {
         if (!hasEnabledPassThrough) {
           await setIgnoreCursorEventsWhenReady(true);
@@ -486,7 +492,8 @@ export default function MiniPlayer() {
         }
       } catch (_) {}
 
-      timer = setTimeout(poll, 50);
+      // 100 ms is enough for a hover pill: halves the cursorPosition IPC churn of the old 50 ms.
+      timer = setTimeout(poll, 100);
     };
 
     poll();

@@ -17,10 +17,25 @@ export default defineConfig(async () => ({
     },
   },
   build: {
+    // Surface a chunk growing past this in the build output instead of discovering it in the app.
+    chunkSizeWarningLimit: 600,
     rollupOptions: {
       input: {
         main: resolveEntry("./index.html"),
         mini: resolveEntry("./mini.html"),
+      },
+      output: {
+        /*
+         * Vendor libs in their own chunks: they change rarely, so the browser parses them once and
+         * reuses the cache across app deploys, and the main chunk stays small enough to parse fast
+         * on startup. youtubei.js is the big one (7+ MB of dist) — keeping it out of the app chunk
+         * keeps first paint from waiting on its parse.
+         */
+        manualChunks: {
+          "vendor-react": ["react", "react-dom", "react/jsx-runtime"],
+          motion: ["motion/react"],
+          youtubei: ["youtubei.js"],
+        },
       },
     },
   },

@@ -14,7 +14,8 @@ import type {
 import type { LibraryController } from "../../player/LibraryController";
 import type { PlayerControllerActions } from "../../player/playerStore";
 import { logInternalError } from "../../internal/logging";
-import { removeAllDownloads, useOfflineState } from "../../player/offlineStore";
+import { removeAllDownloads, useOfflineSelector } from "../../player/offlineStore";
+import { shallowEqual } from "../../internal/shallowEqual";
 import { BrowseShelves } from "../components/BrowseShelves";
 import { TrackRow } from "../components/TrackRow";
 import { useTrackContextMenu } from "../components/TrackContextMenu";
@@ -77,7 +78,17 @@ export function BrowsePage({
   const isDownloads = surface === "downloads" && drillDown.length === 0;
   const target: BrowseTarget = drillDown[drillDown.length - 1]
     ?? (surface === "downloads" ? "explore" : surface);
-  const offline = useOfflineState();
+  const offline = useOfflineSelector(
+    (state) => ({
+      entries: state.entries,
+      downloadingId: state.downloadingId,
+      progress: state.progress,
+      queued: state.queued,
+      pending: state.pending,
+      usedBytes: state.usedBytes,
+    }),
+    shallowEqual,
+  );
   const downloads = useMemo(
     () => Object.values(offline.entries).sort((left, right) => right.downloadedAt - left.downloadedAt),
     [offline.entries],

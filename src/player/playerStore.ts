@@ -1,7 +1,7 @@
 import { useCallback, useRef, useSyncExternalStore } from "react";
 import { YouTubeMusicDataSource } from "../datasource/youtube/YouTubeMusicDataSource";
 import type { Track } from "../datasource/types";
-import { LibraryController } from "./LibraryController";
+import { LibraryController, type LibraryState } from "./LibraryController";
 import { PlayerController, type PlayerSession, type PlayerState } from "./PlayerController";
 import { SearchController } from "./SearchController";
 import { initLocalSearchIndex, searchLocalPlaylists, searchLocalTracks } from "./localSearch";
@@ -325,4 +325,18 @@ export function usePlayerSessionSelector<T>(
 
 export function useLibraryState() {
   return useSyncExternalStore(subscribeToLibrary, getLibraryState, getLibraryState);
+}
+
+/**
+ * `useLibraryState`'s narrow sibling, same caching as `usePlayerSelector`.
+ *
+ * The library store emits on like/unlike, sync progress and playlist edits — none of which a track
+ * row needs to re-render for. A row subscribed to the whole state re-rendered on all of them;
+ * selecting just the pending-like set (or whatever the row reads) keeps it to real changes.
+ */
+export function useLibrarySelector<T>(
+  select: (state: LibraryState) => T,
+  isEqual?: (a: T, b: T) => boolean,
+): T {
+  return useStoreSelector(subscribeToLibrary, getLibraryState, select, isEqual);
 }

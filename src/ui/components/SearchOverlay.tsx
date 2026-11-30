@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { ClockIcon, CloseIcon, FolderIcon, HeartIcon, MusicNoteIcon, SearchIcon } from "@/ui/icons";
 import type { Album, Artist, Playlist, SearchResults, Track } from "../../datasource/types";
@@ -179,9 +179,12 @@ export function SearchOverlay({
     return () => window.clearTimeout(timeoutId);
   }, [isOpen, query, searchController]);
 
-  if (!isOpen) return null;
-
-  const libraryPreview = (() => {
+  /*
+   * Both previews rank whole result sets — searchMatchScore normalizes and regexes every
+   * string — so they are memoised. The overlay re-renders per keystroke and per streamed
+   * results chunk; without this each render re-ranked everything from scratch.
+   */
+  const libraryPreview = useMemo(() => {
     const normalizedQuery = query.trim().toLocaleLowerCase();
     if (normalizedQuery.length < 2) return null;
 
@@ -201,8 +204,8 @@ export function SearchOverlay({
     if (album) return { type: "album" as const, value: album };
 
     return null;
-  })();
-  const remotePreview = (() => {
+  }, [query, playlists, albums]);
+  const remotePreview = useMemo(() => {
     const normalizedQuery = normalizeSearchText(query);
     const rankedArtist = searchResults.artists
       .map((artist) => ({
@@ -236,7 +239,9 @@ export function SearchOverlay({
       return { type: "playlist" as const, value: searchResults.playlists[0] };
     }
     return null;
-  })();
+  }, [query, searchResults]);
+
+  if (!isOpen) return null;
   const normalizedPreviewQuery = normalizeSearchText(query);
   const preview = remotePreview?.type === "artist"
     && normalizeSearchText(remotePreview.value.name) === normalizedPreviewQuery

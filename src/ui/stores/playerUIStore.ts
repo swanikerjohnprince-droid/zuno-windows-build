@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useCallback, useRef, useSyncExternalStore } from "react";
 
 export interface PlayerUIState {
   isSeeking: boolean;
@@ -84,5 +84,41 @@ export function usePlayerUIState() {
     (listener) => playerUIStore.subscribe(listener),
     () => playerUIStore.getState(),
     () => playerUIStore.getState(),
+  );
+}
+
+/**
+ * Selector sibling of `usePlayerUIState`, same cached-snapshot pattern as the player store's
+ * `useStoreSelector`: selecting one field does not re-render the component when another field
+ * changes (a seek drag must not re-render the app root).
+ */
+export function usePlayerUISelector<T>(
+  select: (state: PlayerUIState) => T,
+  isEqual: (a: T, b: T) => boolean = Object.is,
+): T {
+  const selectRef = useRef(select);
+  selectRef.current = select;
+  const isEqualRef = useRef(isEqual);
+  isEqualRef.current = isEqual;
+  const cacheRef = useRef<{ state: PlayerUIState; value: T } | null>(null);
+
+  const getSnapshot = useCallback(() => {
+    const state = playerUIStore.getState();
+    const cached = cacheRef.current;
+    if (cached && Object.is(cached.state, state)) return cached.value;
+
+    const next = selectRef.current(state);
+    if (cached && isEqualRef.current(cached.value, next)) {
+      cacheRef.current = { state, value: cached.value };
+      return cached.value;
+    }
+    cacheRef.current = { state, value: next };
+    return next;
+  }, []);
+
+  return useSyncExternalStore(
+    (listener) => playerUIStore.subscribe(listener),
+    getSnapshot,
+    getSnapshot,
   );
 }

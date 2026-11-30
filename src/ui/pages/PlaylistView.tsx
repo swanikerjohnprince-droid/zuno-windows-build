@@ -14,7 +14,7 @@ import { Tooltip } from "@/components/motion/tooltip";
 import { logInternalError } from "../../internal/logging";
 import { SelectionBar } from "../components/SelectionBar";
 import { useTrackSelection } from "../hooks/useTrackSelection";
-import { queueDownloads, useOfflineState } from "../../player/offlineStore";
+import { queueDownloads, useOfflineSelector } from "../../player/offlineStore";
 import { usePlaylistContextMenu } from "../components/PlaylistContextMenu";
 import { formatCollectionMeta, MediaHeader } from "../components/MediaHeader";
 import { isLikedSongsId, likedSongsCover } from "../likedSongsArtwork";
@@ -278,14 +278,14 @@ export function PlaylistView({ playlist, playerController, libraryController }: 
    * Recomputed from entries rather than tracked separately: a count kept in parallel with the
    * store is a count that drifts the moment a download finishes elsewhere.
    */
-  const offlineState = useOfflineState();
+  const offlineEntries = useOfflineSelector((state) => state.entries);
   const downloadCounts = useMemo(
     () => ({
-      downloaded: tracks.filter((track) => Boolean(offlineState.entries[track.id])).length,
+      downloaded: tracks.filter((track) => Boolean(offlineEntries[track.id])).length,
       total: tracks.length,
       isPartial: hasMoreTracks,
     }),
-    [tracks, offlineState.entries, hasMoreTracks],
+    [tracks, offlineEntries, hasMoreTracks],
   );
 
   const isLocalPlaylistView = playlist ? isLocalPlaylist(playlist) : false;

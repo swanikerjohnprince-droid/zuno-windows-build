@@ -4,7 +4,8 @@ import { cn } from "@/lib/utils";
 import { CloseIcon, VolumeLoudActiveIcon } from "@/ui/icons";
 import { Tab } from "../types/tab";
 import { isLinux } from "../platform";
-import { AddSquareIcon } from "@solar-icons/react/linear";
+// Deep path, not the barrel: the barrel makes the bundler resolve ~1.2k icon modules.
+import { AddSquareIcon } from "@solar-icons/react/linear/add-square";
 import { Button } from "@/components/motion/button";
 
 const MAX_TAB_TITLE_LENGTH = 32;

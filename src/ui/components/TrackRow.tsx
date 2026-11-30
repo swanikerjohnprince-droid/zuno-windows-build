@@ -12,13 +12,13 @@ import { Tooltip } from "@/components/motion/tooltip";
 import { CheckActiveIcon, CheckIcon, DislikeActiveIcon, DislikeIcon, DownloadIcon, HeartActiveIcon, HeartIcon, ListIcon, PlaylistAddIcon, PlayActiveIcon } from "@/ui/icons";
 import { Loader, MusicVisualizer } from "@/components/motion/loader";
 import {
-  getOfflineStatus,
   queueDownload,
   removeDownload,
-  useOfflineState,
+  selectOfflineStatus,
+  useOfflineSelector,
 } from "../../player/offlineStore";
 import type { Track, TrackRating } from "../../datasource/types";
-import { libraryController, useLibraryState } from "../../player/playerStore";
+import { libraryController, shallowEqual, useLibrarySelector } from "../../player/playerStore";
 import { useTrackContextMenu } from "./TrackContextMenu";
 import { ArtistLinks } from "./ArtistLinks";
 import { TrackArtwork } from "./TrackArtwork";
@@ -92,9 +92,17 @@ interface TrackRowProps extends PassthroughButtonProps {
  */
 function DownloadAction({ track }: { track: Track }) {
   // Subscribing here rather than in TrackRow keeps download churn from re-rendering the
-  // whole row, which matters on a 500-row playlist while a queue is draining.
-  const offline = useOfflineState();
-  const status = getOfflineStatus(track.id);
+  // whole row, which matters on a 500-row playlist while a queue is draining. The selector
+  // narrows further still: progress events for *other* tracks stream in per chunk, and this
+  // badge only cares about its own track's status and its own progress.
+  const offline = useOfflineSelector(
+    (state) => ({
+      status: selectOfflineStatus(state, track.id),
+      progress: state.downloadingId === track.id ? state.progress : null,
+    }),
+    shallowEqual,
+  );
+  const status = offline.status;
   const isDownloading = status === "downloading";
 
   if (track.source !== "youtube") return null;
@@ -217,13 +225,15 @@ function QuickAction({
  */
 function RatingActions({ track }: { track: Track }) {
   const { rateTrack } = useTrackContextMenu();
-  const libraryState = useLibraryState();
+  // Just the pending set — subscribing to the whole library state re-rendered every row on any
+  // library emit (sync progress, playlist edits), not only on a like of this track.
+  const pendingLikeTrackIds = useLibrarySelector((state) => state.pendingLikeTrackIds);
 
   // Non-YouTube tracks have no YouTube rating to set, and a signed-out session has nowhere to put one.
   if (track.source !== "youtube") return null;
 
   const rating = libraryController.getTrackRating(track.id);
-  const isPending = libraryState.pendingLikeTrackIds.has(track.id);
+  const isPending = pendingLikeTrackIds.has(track.id);
 
   const button = (target: Exclude<TrackRating, "none">, icon: ReactNode, label: string) => {
     const isActive = rating === target;

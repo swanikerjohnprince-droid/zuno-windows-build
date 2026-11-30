@@ -24,7 +24,7 @@ import {
   useWindowsStyleWindowControls,
 } from "../settings/windowControls";
 import { Button } from "@/components/motion/button";
-import { libraryController, useLibraryState } from "../../player/playerStore";
+import { libraryController, shallowEqual, useLibrarySelector } from "../../player/playerStore";
 import { AccountAvatar, AccountSwitcher, GoogleAccountSwitcher } from "./AccountSwitcher";
 import { GoogleSignInButton } from "./GoogleSignInButton";
 import { DownloadsPanel } from "./DownloadsPanel";
@@ -87,7 +87,14 @@ export function TitleBar({
   onboardingFirstTabId,
 }: TitleBarProps) {
   const appWindow = getCurrentWindow();
-  const libraryState = useLibraryState();
+  const libraryState = useLibrarySelector(
+    (state) => ({
+      status: state.status,
+      library: state.library,
+      sessionConfirmedAt: state.sessionConfirmedAt,
+    }),
+    shallowEqual,
+  );
   const account = libraryState.library?.account;
   // Confirmed by YouTube, not merely by having a library on screen — a cache with no expiry
   // will happily supply one long after the session behind it stopped working.

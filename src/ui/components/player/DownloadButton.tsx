@@ -2,12 +2,12 @@ import { cn } from "@/lib/utils";
 import { Tooltip } from "@/components/motion/tooltip";
 import { SpinnerSteps } from "@/components/motion/loader";
 import { CheckActiveIcon, DownloadIcon } from "@/ui/icons";
-import { usePlayerSelector } from "../../../player/playerStore";
+import { shallowEqual, usePlayerSelector } from "../../../player/playerStore";
 import {
   cancelDownload,
   queueDownload,
   removeDownload,
-  useOfflineState,
+  useOfflineSelector,
 } from "../../../player/offlineStore";
 
 const RING_RADIUS = 8;
@@ -24,16 +24,23 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
  */
 export function DownloadButton() {
   const track = usePlayerSelector((state) => state.currentTrack);
-  const offline = useOfflineState();
+  // Only this track's slice of the offline state: progress for other downloads streams in per
+  // chunk and must not re-render the player bar.
+  const offline = useOfflineSelector(
+    (state) => ({
+      isReady: track ? Boolean(state.entries[track.id]) : false,
+      isDownloading: track ? state.downloadingId === track.id : false,
+      queuePosition: track ? state.queued.indexOf(track.id) : -1,
+      progress: track && state.downloadingId === track.id ? state.progress : null,
+    }),
+    shallowEqual,
+  );
 
   // Non-YouTube tracks have no YouTube download; a control for them is a button that lies.
   if (!track || track.source !== "youtube") return null;
 
-  const isReady = Boolean(offline.entries[track.id]);
-  const isDownloading = offline.downloadingId === track.id;
-  const queuePosition = offline.queued.indexOf(track.id);
+  const { isReady, isDownloading, queuePosition, progress } = offline;
   const isQueued = queuePosition >= 0;
-  const progress = isDownloading ? offline.progress : null;
 
   const label = isReady
     ? "Remove download"

@@ -209,8 +209,9 @@ import {
   getOfflineMaxBytes,
   removeAllDownloads,
   setOfflineMaxBytes,
-  useOfflineState,
+  useOfflineSelector,
 } from "../../player/offlineStore";
+import { shallowEqual } from "../../internal/shallowEqual";
 
 
 
@@ -660,7 +661,16 @@ export function SettingsPage({
   const mainWindowGeometryPersistenceEnabled = useMainWindowGeometryPersistenceEnabled();
   const minimizeToTray = useMinimizeToTray();
   const linuxMediaSession = useLinuxMediaSession();
-  const offlineState = useOfflineState();
+  const offlineState = useOfflineSelector(
+    (state) => ({
+      entries: state.entries,
+      usedBytes: state.usedBytes,
+      downloadingId: state.downloadingId,
+      progress: state.progress,
+      queued: state.queued,
+    }),
+    shallowEqual,
+  );
   const streamingQuality = useStreamingQuality();
   const downloadQuality = useDownloadQuality();
   const [offlineMaxGb, setOfflineMaxGb] = useState(

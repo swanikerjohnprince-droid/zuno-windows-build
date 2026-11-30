@@ -164,9 +164,13 @@ export function ArtistView({
     [releaseTypes],
   );
   const activeFilterIndex = Math.max(0, releaseFilters.indexOf(filter));
-  const visibleReleases = page?.releases.filter(
-    (release) => filter === "all" || release.releaseType === filter,
-  ) ?? [];
+  const visibleReleases = useMemo(
+    () =>
+      page?.releases.filter(
+        (release) => filter === "all" || release.releaseType === filter,
+      ) ?? [],
+    [page?.releases, filter],
+  );
 
   const displayedArtist = page?.artist ?? artist;
   /*

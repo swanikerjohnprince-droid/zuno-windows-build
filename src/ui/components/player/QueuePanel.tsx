@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { Tooltip } from "@/components/motion/tooltip";
 import {
@@ -32,7 +32,9 @@ import {
 import { ArtistLinks } from "../ArtistLinks";
 import { TrackArtwork } from "../TrackArtwork";
 import { importDropDataTransfer } from "../../dropImport";
-import { SquareAltArrowLeftIcon, SquareAltArrowRightIcon } from "@solar-icons/react/linear";
+// Deep paths, not the barrel: the barrel makes the bundler resolve ~1.2k icon modules.
+import { SquareAltArrowLeftIcon } from "@solar-icons/react/linear/square-alt-arrow-left";
+import { SquareAltArrowRightIcon } from "@solar-icons/react/linear/square-alt-arrow-right";
 
 interface QueuePanelProps {
   onClose: () => void;
@@ -129,6 +131,8 @@ const QueueRow = memo(function QueueRow({
       data-queue-section={section}
       className={cn(
         "group/queue-item relative flex items-center rounded transition-colors hover:bg-card",
+        // Off-screen rows skip layout and paint; the intrinsic size keeps the scrollbar stable.
+        "[content-visibility:auto] [contain-intrinsic-size:auto_52px]",
         // The pointer handler writes --drag-translation; this is what renders the lift.
         "[transform:translateY(var(--drag-translation,0px))]",
         collapsed ? "justify-center" : "gap-1",
@@ -165,12 +169,11 @@ const QueueRow = memo(function QueueRow({
             className={cn(
               "absolute inset-0 grid place-items-center rounded-lg bg-background/70 text-[11px] font-semibold tabular-nums text-foreground",
               /*
-               * The blur is applied on hover, not hidden by the opacity. `backdrop-filter` is
-               * what forces an element onto its own compositor layer, and this badge is
-               * mounted on every row in the queue — at `opacity-0` it showed nothing while
-               * still asking for a layer per row.
+               * Opacity only, no `backdrop-filter`: the blur is what forces an element onto its
+               * own compositor layer, and this badge is mounted on every row in the queue — at
+               * `opacity-0` it showed nothing while still asking for a layer per row.
                */
-              "opacity-0 transition-opacity group-hover/queue-item:opacity-100 group-hover/queue-item:backdrop-blur-[2px]",
+              "opacity-0 transition-opacity group-hover/queue-item:opacity-100",
             )}
             aria-hidden="true"
           >
@@ -273,17 +276,20 @@ const HistoryRow = memo(function HistoryRow({
   collapsed,
   isCurrent,
   isPlaying,
+  displayIndex,
   onPlay,
 }: {
   track: Track;
   collapsed: boolean;
   isCurrent: boolean;
   isPlaying: boolean;
-  onPlay: () => void;
+  displayIndex: number;
+  onPlay: (track: Track, displayIndex: number) => void;
 }) {
   const row = (
     <div className={cn(
       "group/queue-item relative flex items-center rounded transition-colors hover:bg-card",
+      "[content-visibility:auto] [contain-intrinsic-size:auto_52px]",
       collapsed ? "justify-center" : "gap-1",
     )}
     >
@@ -293,7 +299,7 @@ const HistoryRow = memo(function HistoryRow({
           "flex min-w-0 items-center rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
           collapsed ? "p-1.5" : "flex-1 gap-2.5 p-1.5",
         )}
-        onClick={onPlay}
+        onClick={() => onPlay(track, displayIndex)}
         aria-label={collapsed ? `Play ${track.title}` : undefined}
       >
         <span className="relative shrink-0">
@@ -565,9 +571,16 @@ export function QueuePanel({ onClose }: QueuePanelProps) {
     [automatic, manual],
   );
 
-  const handleRemove = (absoluteIndex: number) => {
-    playerController.removeFromQueueAt(absoluteIndex);
-  };
+  /*
+   * Stable identities, so the memoised rows hold: a fresh closure per render would defeat
+   * `memo` on every one of them and repaint the whole list for every panel re-render.
+   */
+  const handleRemove = useCallback(
+    (absoluteIndex: number) => {
+      playerController.removeFromQueueAt(absoluteIndex);
+    },
+    [playerController],
+  );
 
   /*
    * Saves whichever view is showing: the queue view saves what is *upcoming* plus the track
@@ -610,26 +623,49 @@ export function QueuePanel({ onClose }: QueuePanelProps) {
     setQueuePanelView(view === "queue" ? "history" : "queue");
   };
 
-  const handleStopAfter = (absoluteIndex: number) => {
-    playerController.setStopAfterQueueIndex(absoluteIndex);
-  };
+  const handleStopAfter = useCallback(
+    (absoluteIndex: number) => {
+      playerController.setStopAfterQueueIndex(absoluteIndex);
+    },
+    [playerController],
+  );
 
-  const handleGenerateAfter = async (absoluteIndex: number) => {
-    setGeneratingIndex(absoluteIndex);
-    try {
-      await playerController.generateQueueAfter(absoluteIndex);
-    } finally {
-      setGeneratingIndex(null);
-    }
-  };
+  const handleGenerateAfter = useCallback(
+    async (absoluteIndex: number) => {
+      setGeneratingIndex(absoluteIndex);
+      try {
+        await playerController.generateQueueAfter(absoluteIndex);
+      } finally {
+        setGeneratingIndex(null);
+      }
+    },
+    [playerController],
+  );
 
-  const handlePlay = (absoluteIndex: number) => {
-    if (suppressClickRef.current) {
-      suppressClickRef.current = false;
-      return;
-    }
-    void playerController.playQueueTrackAt(absoluteIndex);
-  };
+  const handlePlay = useCallback(
+    (absoluteIndex: number) => {
+      if (suppressClickRef.current) {
+        suppressClickRef.current = false;
+        return;
+      }
+      void playerController.playQueueTrackAt(absoluteIndex);
+    },
+    [playerController],
+  );
+
+  const handleHistoryPlay = useCallback(
+    (track: Track, displayIndex: number) => {
+      // Replaying a past track queues what actually followed it, so playback
+      // keeps going the way it did then.
+      void playerController.playTrackById(
+        track.id,
+        history.slice(history.length - displayIndex),
+      );
+    },
+    [playerController, history],
+  );
+
+  const reversedHistory = useMemo(() => [...history].reverse(), [history]);
 
   useEffect(() => {
     const handlePointerMove = (event: PointerEvent) => {
@@ -741,28 +777,31 @@ export function QueuePanel({ onClose }: QueuePanelProps) {
     };
   }, []);
 
-  const handleTrackPointerDown = (
-    event: React.PointerEvent<HTMLButtonElement>,
-    absoluteIndex: number,
-    section: QueueSection,
-  ) => {
-    if (event.button !== 0) return;
-    const trackItem = event.currentTarget.closest<HTMLElement>("[data-queue-index]");
-    if (!trackItem) return;
+  const handleTrackPointerDown = useCallback(
+    (
+      event: React.PointerEvent<HTMLButtonElement>,
+      absoluteIndex: number,
+      section: QueueSection,
+    ) => {
+      if (event.button !== 0) return;
+      const trackItem = event.currentTarget.closest<HTMLElement>("[data-queue-index]");
+      if (!trackItem) return;
 
-    pointerDragRef.current = {
-      pointerId: event.pointerId,
-      sourceIndex: absoluteIndex,
-      section,
-      startX: event.clientX,
-      startY: event.clientY,
-      isDragging: false,
-    };
-    draggedElementRef.current = trackItem;
-    captureElementRef.current = event.currentTarget;
-    event.currentTarget.setPointerCapture(event.pointerId);
-    trackItem.style.willChange = "transform";
-  };
+      pointerDragRef.current = {
+        pointerId: event.pointerId,
+        sourceIndex: absoluteIndex,
+        section,
+        startX: event.clientX,
+        startY: event.clientY,
+        isDragging: false,
+      };
+      draggedElementRef.current = trackItem;
+      captureElementRef.current = event.currentTarget;
+      event.currentTarget.setPointerCapture(event.pointerId);
+      trackItem.style.willChange = "transform";
+    },
+    [],
+  );
 
   const renderRows = (entries: QueueEntry[]) =>
     entries.map((entry) => (
@@ -781,7 +820,7 @@ export function QueuePanel({ onClose }: QueuePanelProps) {
         onPlay={handlePlay}
         onRemove={handleRemove}
         onStopAfter={handleStopAfter}
-        onGenerateAfter={(index) => void handleGenerateAfter(index)}
+        onGenerateAfter={handleGenerateAfter}
         onPointerDown={handleTrackPointerDown}
       />
     ));
@@ -1064,21 +1103,15 @@ export function QueuePanel({ onClose }: QueuePanelProps) {
         ) : (
           <div className={cn("flex flex-col gap-0.5 pb-2", collapsed ? "px-1.5" : "px-2")}>
             {/* Newest first; `history` itself is oldest-first, load-bearing for skip-back. */}
-            {[...history].reverse().map((track, displayIndex) => (
+            {reversedHistory.map((track, displayIndex) => (
               <HistoryRow
                 key={`${track.id}:${displayIndex}`}
                 track={track}
                 collapsed={collapsed}
                 isCurrent={currentTrack?.id === track.id}
                 isPlaying={isPlaying && currentTrack?.id === track.id}
-                onPlay={() =>
-                  // Replaying a past track queues what actually followed it, so playback
-                  // keeps going the way it did then.
-                  void playerController.playTrackById(
-                    track.id,
-                    history.slice(history.length - displayIndex),
-                  )
-                }
+                displayIndex={displayIndex}
+                onPlay={handleHistoryPlay}
               />
             ))}
           </div>

@@ -11,7 +11,7 @@ import { shuffleTracks } from "../../player/shuffleTracks";
 import { useTrackContextMenu } from "../components/TrackContextMenu";
 import { SelectionBar } from "../components/SelectionBar";
 import { useTrackSelection } from "../hooks/useTrackSelection";
-import { queueDownloads, useOfflineState } from "../../player/offlineStore";
+import { queueDownloads, useOfflineSelector } from "../../player/offlineStore";
 import { ArtistLinks } from "../components/ArtistLinks";
 import { formatCollectionMeta, MediaHeader } from "../components/MediaHeader";
 import { useKeyboardShortcuts } from "../settings/keyboardShortcuts";
@@ -54,13 +54,13 @@ export function AlbumView({ album, playerController, libraryController }: AlbumV
    * Recomputed from entries rather than tracked separately: a count kept in parallel with the
    * store is a count that drifts the moment a download finishes elsewhere.
    */
-  const offlineState = useOfflineState();
+  const offlineEntries = useOfflineSelector((state) => state.entries);
   const downloadCounts = useMemo(
     () => ({
-      downloaded: tracks.filter((track) => Boolean(offlineState.entries[track.id])).length,
+      downloaded: tracks.filter((track) => Boolean(offlineEntries[track.id])).length,
       total: tracks.length,
     }),
-    [tracks, offlineState.entries],
+    [tracks, offlineEntries],
   );
 
   const [isLoading, setIsLoading] = useState(true);

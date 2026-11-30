@@ -268,8 +268,9 @@ function DeckWaveform({
       const est = playingRef.current
         ? Math.max(0, Math.min(durationRef.current, c.value + ((now - c.at) / 1000) * c.rate))
         : c.value;
-      // Same value → React bails out of the re-render, so a paused deck costs nothing.
-      setLivePosition(est);
+      // Commit-gated: identical values already bail out, but 60 fps of sub-pixel moves still
+      // re-rendered the strip every frame while playing — only commit a visible 0.05 s step.
+      setLivePosition((previous) => (Math.abs(est - previous) >= 0.05 ? est : previous));
       raf = requestAnimationFrame(loop);
     };
     raf = requestAnimationFrame(loop);
@@ -1697,7 +1698,13 @@ export function DJMode({ session, playerController, onClose }: DJModeProps) {
       setDeckAPosition(session.positionSec);
       return;
     }
-    const tick = () => setDeckAPosition(Math.max(0, playerController.getCurrentTime()));
+    // Commit-gated like the seek bar: skip the setState unless the position moved 0.2 s, so
+    // the 10 Hz clock cannot re-render the deck faster than the playhead visibly moves.
+    const tick = () =>
+      setDeckAPosition((previous) => {
+        const next = Math.max(0, playerController.getCurrentTime());
+        return Math.abs(next - previous) >= 0.2 ? next : previous;
+      });
     tick();
     // 100ms: one waveform pixel is roughly a third of a second of a normal-length track, so a
     // faster clock only re-rendered the deck without moving anything a person could see.
@@ -1727,8 +1734,11 @@ export function DJMode({ session, playerController, onClose }: DJModeProps) {
     if (!deckBPlaying || !deckBStartedAt || !durationB) return;
     const timer = window.setInterval(() => {
       const elapsed = ((Date.now() - deckBStartedAt) / 1000) * djTempo.deckBRateRef.current;
-      setDeckBPosition(Math.min(durationB, elapsed));
+      const next = Math.min(durationB, elapsed);
+      // Commit-gated like the deck A clock: skip the setState unless the position moved 0.2 s.
+      setDeckBPosition((previous) => (Math.abs(next - previous) >= 0.2 ? next : previous));
       if (elapsed >= durationB) {
+        setDeckBPosition(durationB);
         setDeckBPlaying(false);
         setDeckBStartedAt(null);
       }

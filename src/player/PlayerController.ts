@@ -12,6 +12,7 @@ import * as rustAudio from "./rustAudio";
 import { hasPreloadDeck } from "./preloadDeck";
 import { getAudioEngineMode } from "../ui/settings/audioEngine";
 import { DiscordRpcService } from "./DiscordRPC";
+import { getDiscordPresenceEnabled } from "../ui/settings/discord";
 import {
   MAX_CROSSFADE_SEC,
   readPlaybackSettings,
@@ -1967,28 +1968,34 @@ export class PlayerController {
     this.updateDiscordPresence();
   }
 
+  /*
+   * Everything that decides the presence payload except `currentTime`, which Discord runs its own
+   * clock off (see DiscordRpcService's dedupe). `emit()` fires on every state change — a volume
+   * drag is dozens per gesture — and each one used to rebuild the payload, sanitize it and write
+   * two debug log lines (each a full JSON stringify plus a Tauri IPC) only for the dedupe to reject
+   * it. Comparing this key first turns those into a string compare.
+   */
+  private lastPresenceMemo: string | null = null;
+
   private updateDiscordPresence() {
+    const enabled = getDiscordPresenceEnabled();
     const currentTrack = this.state.currentTrack;
-    logInternalDebug("updateDiscordPresence", { status: this.state.status, hasTrack: !!currentTrack });
-    
-    // Clear presence if idle or error
-    if (this.state.status === "idle" || this.state.status === "error" || !currentTrack) {
-      logInternalDebug("Discord.clearPresence", {});
-      void DiscordRpcService.clearPresence();
+    const memo = `${enabled}|${currentTrack?.id ?? ""}|${this.state.status}`;
+    if (memo === this.lastPresenceMemo) return;
+    this.lastPresenceMemo = memo;
+
+    // Clear presence if idle or error. With the feature off this is a no-op inside the service
+    // anyway (and toggling it off already clears), so skip the call — and the logs — entirely.
+    if (!enabled || this.state.status === "idle" || this.state.status === "error" || !currentTrack) {
+      if (enabled) void DiscordRpcService.clearPresence();
       return;
     }
 
     // Update presence with current track info
     if (this.state.status === "playing" || this.state.status === "paused") {
-      const currentTime = this.loadedTrackId === currentTrack.id 
-        ? this.audioEngine.getCurrentTime() 
+      const currentTime = this.loadedTrackId === currentTrack.id
+        ? this.audioEngine.getCurrentTime()
         : (this.pendingSeekTime ?? 0);
-
-      logInternalDebug("Discord.updatePresence", {
-        title: currentTrack.title,
-        artist: currentTrack.artist,
-        status: this.state.status,
-      });
 
       void DiscordRpcService.updatePresence({
         title: currentTrack.title,

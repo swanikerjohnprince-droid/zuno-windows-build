@@ -26,7 +26,7 @@ import {
   SortIcon,
 } from "@/ui/icons";
 import type { Album, Playlist } from "../../datasource/types";
-import { libraryController, useLibraryState } from "../../player/playerStore";
+import { libraryController, shallowEqual, useLibrarySelector } from "../../player/playerStore";
 import { writeDragPayload } from "../dragPayload";
 import {
   getRecentPlaylistTimestamp,
@@ -43,7 +43,8 @@ import { ArtistLinks } from "./ArtistLinks";
 import { TrackArtwork } from "./TrackArtwork";
 import { usePlaylistContextMenu } from "./PlaylistContextMenu";
 import { Button } from "@/components/motion/button";
-import { AddCircleIcon } from "@solar-icons/react/bold-duotone";
+// Deep path, not the barrel: the barrel makes the bundler resolve ~1.2k icon modules.
+import { AddCircleIcon } from "@solar-icons/react/bold-duotone/add-circle";
  
 const PLAYLIST_ORDER_KEY = "ytc-sidebar-playlist-order";
 const ALBUM_ORDER_KEY = "ytc-sidebar-album-order";
@@ -486,7 +487,10 @@ export function Sidebar({
   onNavigateAlbum,
   onNavigatePlaylist,
 }: SidebarProps) {
-  const libraryState = useLibraryState();
+  const libraryState = useLibrarySelector(
+    (state) => ({ status: state.status, library: state.library }),
+    shallowEqual,
+  );
   const { openPlaylistMenu, openAlbumMenu } = usePlaylistContextMenu();
   const [libraryView, setLibraryView] = useState<LibraryView>("playlists");
   const [recentPlaylistsRevision, setRecentPlaylistsRevision] = useState(0);

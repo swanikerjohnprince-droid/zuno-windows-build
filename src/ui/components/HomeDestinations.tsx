@@ -1,9 +1,9 @@
 import { motion } from "motion/react";
 import { cn } from "@/lib/utils";
 import { AlbumIcon, ClockIcon, CompassIcon, DownloadIcon } from "@/ui/icons";
-import { useOfflineState } from "../../player/offlineStore";
+import { useOfflineSelector } from "../../player/offlineStore";
 import { usePlayHistory } from "../../player/playHistory";
-import { useLibraryState } from "../../player/playerStore";
+import { shallowEqual, useLibrarySelector } from "../../player/playerStore";
 
 export interface HomeDestinationHandlers {
   onOpenLibrary: () => void;
@@ -26,11 +26,18 @@ export function HomeDestinations({
   onOpenHistory,
   onOpenDownloads,
 }: HomeDestinationHandlers) {
-  const libraryState = useLibraryState();
-  const offline = useOfflineState();
+  const library = useLibrarySelector((state) => state.library);
+  // Only the fields the cards read: per-chunk progress events must not re-render the home page.
+  const offline = useOfflineSelector(
+    (state) => ({
+      entries: state.entries,
+      downloadingId: state.downloadingId,
+      progress: state.progress,
+    }),
+    shallowEqual,
+  );
   const history = usePlayHistory();
 
-  const library = libraryState.library;
   const savedCount = (library?.playlists.length ?? 0) + (library?.albums.length ?? 0);
   const downloadCount = Object.keys(offline.entries).length;
 

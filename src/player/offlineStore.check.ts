@@ -10,7 +10,12 @@
  */
 export {};
 
-import { reconcileManifest, type OfflineEntry } from "./offlineStore";
+import {
+  reconcileManifest,
+  selectOfflineStatus,
+  type OfflineEntry,
+  type OfflineState,
+} from "./offlineStore";
 
 function check(condition: boolean, message: string): void {
   if (!condition) throw new Error(`FAILED: ${message}`);
@@ -60,5 +65,22 @@ const lostManifest = reconcileManifest({}, [
 ]);
 equal(lostManifest.entries, {}, "no manifest means nothing is playable yet");
 equal(lostManifest.orphans, [], "but the files are left alone to be recovered");
+
+// The pure status derivation every row's download badge now selects from — pinned because a
+// wrong status here flips the context menu between "Cancel download" and "Remove download".
+const baseState: OfflineState = {
+  entries: { ready: entry("ready", 10) },
+  progress: null,
+  queued: ["queued"],
+  pending: {},
+  downloadingId: "downloading",
+  failed: { failed: "boom" },
+  usedBytes: 10,
+};
+equal(selectOfflineStatus(baseState, "ready"), "ready", "a manifest entry is ready");
+equal(selectOfflineStatus(baseState, "downloading"), "downloading", "the active download is downloading");
+equal(selectOfflineStatus(baseState, "queued"), "queued", "a waiting id is queued");
+equal(selectOfflineStatus(baseState, "failed"), "failed", "a recorded failure is failed");
+equal(selectOfflineStatus(baseState, "nope"), "absent", "an unknown track is absent");
 
 console.log("offlineStore.check passed");

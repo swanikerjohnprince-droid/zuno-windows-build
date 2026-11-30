@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/motion/button";
 import { Tooltip } from "@/components/motion/tooltip";
 import { CheckIcon, CloseIcon, DownloadIcon } from "@/ui/icons";
 import type { Track } from "../../datasource/types";
-import { cancelDownload, useOfflineState } from "../../player/offlineStore";
+import { cancelDownload, useOfflineSelector } from "../../player/offlineStore";
+import { shallowEqual } from "../../internal/shallowEqual";
 import { FloatingPanel } from "./FloatingPanel";
 import { TrackArtwork } from "./TrackArtwork";
 
@@ -76,17 +77,36 @@ function DownloadRow({
  */
 export function DownloadsPanel({ onOpenDownloads }: { onOpenDownloads?: () => void }) {
   const [open, setOpen] = useState(false);
-  const offline = useOfflineState();
+  const offline = useOfflineSelector(
+    (state) => ({
+      downloadingId: state.downloadingId,
+      pending: state.pending,
+      queued: state.queued,
+      failed: state.failed,
+      entries: state.entries,
+      usedBytes: state.usedBytes,
+      progress: state.progress,
+    }),
+    shallowEqual,
+  );
 
   const downloadingTrack = offline.downloadingId ? offline.pending[offline.downloadingId] : undefined;
-  const queuedTracks = offline.queued
-    .filter((id) => id !== offline.downloadingId)
-    .map((id) => offline.pending[id])
-    .filter((track): track is Track => Boolean(track));
-  const failed = Object.entries(offline.failed);
-  const recent = Object.values(offline.entries)
-    .sort((left, right) => right.downloadedAt - left.downloadedAt)
-    .slice(0, RECENT_LIMIT);
+  const queuedTracks = useMemo(
+    () =>
+      offline.queued
+        .filter((id) => id !== offline.downloadingId)
+        .map((id) => offline.pending[id])
+        .filter((track): track is Track => Boolean(track)),
+    [offline.queued, offline.downloadingId, offline.pending],
+  );
+  const failed = useMemo(() => Object.entries(offline.failed), [offline.failed]);
+  const recent = useMemo(
+    () =>
+      Object.values(offline.entries)
+        .sort((left, right) => right.downloadedAt - left.downloadedAt)
+        .slice(0, RECENT_LIMIT),
+    [offline.entries],
+  );
   const activeCount = (downloadingTrack ? 1 : 0) + queuedTracks.length;
   const storedCount = Object.keys(offline.entries).length;
 

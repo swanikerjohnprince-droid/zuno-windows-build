@@ -21,12 +21,13 @@ import {
   getOfflineStatus,
   queueDownload,
   removeDownload,
-  useOfflineState,
+  selectOfflineStatus,
+  useOfflineSelector,
 } from "../../player/offlineStore";
 import {
   playerController,
   shallowEqual,
-  useLibraryState,
+  useLibrarySelector,
   usePlayerSelector,
 } from "../../player/playerStore";
 import { TrackArtwork } from "./TrackArtwork";
@@ -80,7 +81,14 @@ export function TrackContextMenuProvider({
   onOpenRelated,
   onOpenAlbum,
 }: TrackContextMenuProviderProps) {
-  const libraryState = useLibraryState();
+  const libraryState = useLibrarySelector(
+    (state) => ({
+      status: state.status,
+      library: state.library,
+      pendingLikeTrackIds: state.pendingLikeTrackIds,
+    }),
+    shallowEqual,
+  );
   const playerState = usePlayerSelector((player) => ({ currentTrack: player.currentTrack }), shallowEqual);
   const menuRef = useRef<HTMLDivElement>(null);
   const popupBounds = usePopupBounds();
@@ -500,16 +508,9 @@ export function TrackContextMenuProvider({
    * Subscribed rather than read once: a download finishing while the menu is open should change
    * the item from "Cancel download" to "Remove download" under the cursor, not go stale.
    */
-  const offlineState = useOfflineState();
-  const selectedTrackOfflineStatus = track
-    ? offlineState.entries[track.id]
-      ? "ready"
-      : offlineState.downloadingId === track.id
-        ? "downloading"
-        : offlineState.queued.includes(track.id)
-          ? "queued"
-          : "absent"
-    : "absent";
+  const selectedTrackOfflineStatus = useOfflineSelector((state) =>
+    track ? selectOfflineStatus(state, track.id) : "absent",
+  );
   const canRemoveSelectedTrackFromPlaylist = Boolean(
     menuContext?.playlist
       && menuContext.playlist.isEditable !== false

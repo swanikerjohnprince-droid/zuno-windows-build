@@ -78,7 +78,7 @@ import {
 import { clearAppSession, loadAppSession, saveAppSession } from "../player/appSession";
 import { useMediaSession } from "../player/useMediaSession";
 import { LastFmService } from "../player/LastFm";
-import { playerUIStore, usePlayerUIState } from "./stores/playerUIStore";
+import { playerUIStore, usePlayerUISelector } from "./stores/playerUIStore";
 import { AppLoadingScreen } from "./components/AppLoadingScreen";
 import { AuthOverlay } from "./components/AuthOverlay";
 import { UpdateToast } from "./components/UpdateToast";
@@ -351,6 +351,8 @@ function DJModeHost({ onClose }: { onClose: () => void }) {
 
 export default function App() {
   useDisableContextMenu();
+  // The root hands the whole library state to children as a prop, so it subscribes whole;
+  // library emits are infrequent (sync, likes, playlist edits) unlike player/offline ones.
   const libraryState = useLibraryState();
   /*
    * Only the three fields the root actually reads. Selecting the whole state here made the
@@ -369,7 +371,11 @@ export default function App() {
   /* Resolved once at startup. Null in every case except the first launch after an update —
      see resolveReleaseNoteVersion, which records silently for all the others. */
   const [releaseNoteVersion, setReleaseNoteVersion] = useState<string | null>(null);
-  const playerUIState = usePlayerUIState();
+  // Field selectors, not the whole store: a seek drag (isSeeking flips per pointer event) must
+  // not re-render the root. Only the two fields read here.
+  const isLyricsOpen = usePlayerUISelector((state) => state.isLyricsOpen);
+  const isLyricsFullscreen = usePlayerUISelector((state) => state.isLyricsFullscreen);
+  const playerUIState = { isLyricsOpen, isLyricsFullscreen };
   const [isDJMode, setIsDJMode] = useState(false);
   const [isSplitMode, setIsSplitMode] = useState(false);
   // DJ Mode and Split Mode both render a DJMode instance. Keep them mutually exclusive so there
