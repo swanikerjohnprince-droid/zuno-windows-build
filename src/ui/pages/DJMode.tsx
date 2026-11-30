@@ -81,7 +81,7 @@ interface DJModeProps {
 function ScrollingText({
   children,
   className,
-  speed = 22,
+  speed = 15,
 }: {
   children: React.ReactNode;
   className?: string;
@@ -114,7 +114,11 @@ function ScrollingText({
         {children}
       </span>
       {overflowing && (
-        <Marquee speed={speed} gap="2.5rem" className={className}>
+        // "flex flex-row" goes AFTER className on purpose: twMerge resolves display conflicts
+        // in favour of the last class, so a caller passing e.g. "block" would otherwise drop
+        // Marquee's own "flex" — the root would become a block and its two duplicated scroll
+        // tracks would stack on two lines instead of scrolling side by side on one.
+        <Marquee speed={speed} gap="2.5rem" className={cn(className, "flex flex-row")}>
           <span className="whitespace-nowrap">{children}</span>
         </Marquee>
       )}
@@ -128,9 +132,9 @@ function formatTime(seconds: number) {
 }
 
 /** Width of the vertical waveform strip at the far end of a deck, in CSS pixels. */
-const WAVEFORM_WIDTH = 80;
+const WAVEFORM_WIDTH = 68;
 /** Strip height: taller than the cover art, like a Mixxx overview waveform. */
-const WAVEFORM_STRIP_HEIGHT = 208;
+const WAVEFORM_STRIP_HEIGHT = 168;
 /** Zoom range: 1 fits the whole track; higher values show less of it around the playhead. */
 const MIN_WAVEFORM_ZOOM = 1;
 const MAX_WAVEFORM_ZOOM = 64;
@@ -588,11 +592,11 @@ function TempoPanel({ side, view, actions }: { side: "A" | "B"; view: DeckTempoV
   const uncertain = view.bpm !== null && !view.overridden && view.confidence < RELIABLE_CONFIDENCE;
   const keyUncertain = view.key !== null && view.keyConfidence < RELIABLE_KEY_CONFIDENCE;
   return (
-    <div className="mt-3 rounded-xl bg-background/70 p-3">
+    <div className="mt-2 rounded-xl bg-background/70 p-2">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex items-baseline gap-2">
-            <span className="text-2xl font-bold tabular-nums">{view.analysing && view.bpm === null ? "…" : formatBpm(heard)}</span>
+            <span className="text-xl font-bold tabular-nums">{view.analysing && view.bpm === null ? "…" : formatBpm(heard)}</span>
             <span className="text-[10px] font-bold tracking-widest text-muted-foreground">BPM</span>
             {uncertain && (
               <span
@@ -792,7 +796,7 @@ function Deck({
     <section
       data-deck-drop={side}
       className={cn(
-        "relative min-w-0 flex-1 rounded-2xl bg-card/80 p-4 shadow-2xl shadow-black/20 transition-shadow",
+        "relative min-w-0 flex-1 rounded-2xl bg-card/80 p-3 shadow-2xl shadow-black/20 transition-shadow",
         dragging && "ring-2 ring-primary/30",
         isDropTarget && "bg-primary/10 ring-primary",
       )}
@@ -809,7 +813,7 @@ function Deck({
           </span>
         </div>
       )}
-      <div className="mb-4 flex items-center justify-between gap-3">
+      <div className="mb-3 flex items-center justify-between gap-3">
         {/*
           min-w-0 is what lets ScrollingText ever see an overflow: a flex item will not shrink
           below the width of its content, and until the title is known to overflow it is still
@@ -818,7 +822,7 @@ function Deck({
         */}
         <div className="min-w-0">
           <div className="text-[10px] font-bold tracking-[0.22em] text-primary">DECK {side}</div>
-          <ScrollingText className="mt-1 text-lg font-semibold">{track?.title ?? "Load a track"}</ScrollingText>
+          <ScrollingText className="mt-0.5 text-base font-semibold">{track?.title ?? "Load a track"}</ScrollingText>
           <ScrollingText className="text-xs text-muted-foreground">{track?.artist ?? "Choose a song from the library"}</ScrollingText>
         </div>
         <div className="flex shrink-0 items-center gap-3 text-[10px] font-semibold text-muted-foreground">
@@ -844,11 +848,11 @@ function Deck({
         other in the middle. The zoom controls under the strip drive the one zoom value both decks
         share.
       */}
-      <div className={cn("mb-4 flex items-center justify-between gap-3", side === "B" && "flex-row-reverse")}>
-        <div className="relative grid size-40 shrink-0 place-items-center overflow-hidden rounded-xl bg-muted shadow-lg">
+      <div className={cn("mb-3 flex items-center justify-between gap-3", side === "B" && "flex-row-reverse")}>
+        <div className="relative grid size-32 shrink-0 place-items-center overflow-hidden rounded-xl bg-muted shadow-lg">
           {track?.artworkUrl ? (
-            <TrackArtwork artworkUrl={track.artworkUrl} className="size-full" size={220} iconSize={34} />
-          ) : <MusicNoteIcon size={40} className="text-muted-foreground" />}
+            <TrackArtwork artworkUrl={track.artworkUrl} className="size-full" size={180} iconSize={28} />
+          ) : <MusicNoteIcon size={32} className="text-muted-foreground" />}
           <div className="pointer-events-none absolute inset-0 rounded-xl ring-1 ring-inset ring-white/10" />
         </div>
         <div className="flex flex-col items-center gap-1.5">
@@ -870,7 +874,7 @@ function Deck({
         </div>
       </div>
 
-      <div className="mb-3 rounded-xl bg-background/70 p-2">
+      <div className="mb-2 rounded-xl bg-background/70 p-1.5">
         <input
           aria-label={`Deck ${side} position`}
           type="range"
@@ -880,21 +884,21 @@ function Deck({
           value={Math.min(position, duration || 0)}
           disabled={locked}
           onChange={(event) => onSeek(Number(event.target.value))}
-          className="mt-2 w-full accent-[var(--color-primary)] disabled:opacity-50"
+          className="mt-1 w-full accent-[var(--color-primary)] disabled:opacity-50"
         />
         <div className="flex justify-between text-[10px] text-muted-foreground">
           <span>{formatTime(position)}</span><span>{formatTime(duration)}</span>
         </div>
       </div>
 
-      <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3">
-        <button type="button" onClick={onCue} disabled={locked} className="h-10 rounded-xl bg-muted text-xs font-bold hover:bg-muted/80 disabled:opacity-50">CUE</button>
-        <button type="button" onClick={onPlay} disabled={locked} className="grid size-12 place-items-center rounded-full bg-primary text-primary-foreground shadow-lg shadow-primary/20 disabled:opacity-50">
-          {playing ? <PauseIcon size={19} /> : <PlayIcon size={19} />}
+      <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
+        <button type="button" onClick={onCue} disabled={locked} className="h-9 rounded-xl bg-muted text-xs font-bold hover:bg-muted/80 disabled:opacity-50">CUE</button>
+        <button type="button" onClick={onPlay} disabled={locked} className="grid size-11 place-items-center rounded-full bg-primary text-primary-foreground shadow-lg shadow-primary/20 disabled:opacity-50">
+          {playing ? <PauseIcon size={17} /> : <PlayIcon size={17} />}
         </button>
         <div className="grid grid-cols-4 gap-1">
           {hotCues.map((cue, index) => (
-            <button key={index} type="button" onClick={() => onHotCue(index)} disabled={locked} className={cn("h-10 rounded-lg text-[10px] font-bold disabled:opacity-50", cue == null ? "bg-muted text-muted-foreground" : "bg-primary/20 text-primary")}>
+            <button key={index} type="button" onClick={() => onHotCue(index)} disabled={locked} className={cn("h-9 rounded-lg text-[10px] font-bold disabled:opacity-50", cue == null ? "bg-muted text-muted-foreground" : "bg-primary/20 text-primary")}>
               {cue == null ? `C${index + 1}` : formatTime(cue)}
             </button>
           ))}
@@ -1010,8 +1014,10 @@ const QueueRow = memo(function QueueRow({
         </span>
         <TrackArtwork artworkUrl={track.artworkUrl} className="size-8 shrink-0 rounded-lg" size={40} iconSize={13} />
         <span className="min-w-0 flex-1">
-          {/* Same scrolling treatment as the deck titles: a long title scrolls instead of clipping. */}
-          <ScrollingText className="block text-xs font-semibold">{track.title}</ScrollingText>
+          {/* Same scrolling treatment as the deck titles: a long title scrolls instead of clipping.
+              No display class here — ScrollingText forwards className into Marquee, where a
+              trailing "block" would win twMerge and stack the marquee's two tracks on two lines. */}
+          <ScrollingText className="text-xs font-semibold">{track.title}</ScrollingText>
         </span>
         {status && <span className="shrink-0 text-[9px] font-bold text-primary">{status}</span>}
       </div>
