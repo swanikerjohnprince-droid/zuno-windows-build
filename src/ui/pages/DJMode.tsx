@@ -1440,7 +1440,7 @@ const DjQueue = memo(function DjQueue({
           <div className="py-6 text-center text-xs text-muted-foreground">
             {view === "queue"
               ? "Add tracks to the main Zuno queue."
-              : "Nothing played yet — finished tracks land here."}
+              : "Nothing played yet — songs you start on Deck A or B land here."}
           </div>
         )}
       </div>

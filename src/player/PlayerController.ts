@@ -382,7 +382,10 @@ export class PlayerController {
       await this.ensureTrackLoaded(track);
       const started = await this.audioEngine.playDjActive();
       if (started) {
-        this.setState({ status: "playing", error: null });
+        // Starting Deck A is a play like any other: the DJ history keeps every deck's songs in
+        // the order they were triggered. appendHistory skips the entry when this track is
+        // already the newest one, so a pause/resume does not duplicate it.
+        this.setState({ status: "playing", error: null, history: this.appendHistory(track) });
       } else {
         this.setState({ status: "paused", error: null });
       }
@@ -1679,7 +1682,12 @@ export class PlayerController {
     if (!this.audioEngine.usesRustAudio()) return false;
     const ready = this.audioEngine.hasPreloaded(track.id) || await this.cueTrack(track);
     if (!ready) return false;
-    return this.audioEngine.playPreloaded(track.id, volume);
+    const started = await this.audioEngine.playPreloaded(track.id, volume);
+    // Deck B previously never touched the history, so songs played only on the standby deck
+    // were missing from DJ Mode's HISTORY view. Record the start here; appendHistory skips
+    // the entry when this track is already the newest, so resumes do not duplicate it.
+    if (started) this.setState({ history: this.appendHistory(track) });
+    return started;
   }
 
   /** Sets the active/standby deck volumes from the DJ crossfader. */
