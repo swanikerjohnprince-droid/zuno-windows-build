@@ -24,7 +24,7 @@ import { logInternalError } from "../../internal/logging";
 import { CheckIcon, PlayIcon, PauseIcon, MusicNoteIcon, ArrowRightIcon, PlaylistAddIcon, TrashIcon } from "@/ui/icons";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { scanLocalAudioPaths } from "../../player/localPlaylists";
-import { droppedPaths, droppedUrl } from "../droppedDataTransfer";
+import { importDropDataTransfer } from "../dropImport";
 
 /** Bounds for the operator-adjustable "MIX A → B" transition length, in seconds. */
 const MIN_TRANSITION_SEC = 1;
@@ -1102,8 +1102,6 @@ const DjQueue = memo(function DjQueue({
   onLoadB,
   onDragTarget,
   onAddLocalFiles,
-  onDropFiles,
-  onDropLink,
   onRemove,
 }: {
   deckAId: string | null;
@@ -1114,10 +1112,6 @@ const DjQueue = memo(function DjQueue({
   onLoadB: (track: Track) => void;
   onDragTarget: (target: DragTarget) => void;
   onAddLocalFiles: () => void;
-  /** OS files dropped onto this panel, already filtered to the ones worth scanning. */
-  onDropFiles: (paths: string[]) => void;
-  /** A link dragged out of a browser onto this panel. */
-  onDropLink: (url: string) => void;
   /** Drops the queue row at this index. Queue view only — history rows have no trash. */
   onRemove: (index: number) => void;
 }) {
@@ -1130,37 +1124,39 @@ const DjQueue = memo(function DjQueue({
   const dragDepthRef = useRef(0);
 
   /*
-   * External drops as HTML5 drag events on this panel. preventDefault on dragover is what
-   * makes the element a drop target at all. Files win over a URL: a file dragged out of a
-   * browser download page carries both, and the local file is the one worth queueing.
+   * Drops arrive as HTML5 drag events on this panel: in-app drags (tracks from any list,
+   * playlists from the sidebar) under the zuno MIME, plus OS files/folders and browser
+   * links. preventDefault on dragover is what makes the element a drop target at all;
+   * stopPropagation keeps the window-level fallback in App from importing the same drop
+   * twice. importDropDataTransfer orders them: payload first, then files (a file dragged
+   * out of a browser download page carries both a file and a URL, and the local file is
+   * the one worth queueing), then a link. Folders pass through — local_audio_scan accepts
+   * them like the file dialog.
    */
   const handleDragEnter = (event: React.DragEvent) => {
     event.preventDefault();
+    event.stopPropagation();
     dragDepthRef.current += 1;
     setDropHover(true);
   };
   const handleDragOver = (event: React.DragEvent) => {
     event.preventDefault();
+    event.stopPropagation();
     event.dataTransfer.dropEffect = "copy";
     setDropHover(true);
   };
   const handleDragLeave = (event: React.DragEvent) => {
     event.preventDefault();
+    event.stopPropagation();
     dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
     if (dragDepthRef.current === 0) setDropHover(false);
   };
   const handleDrop = (event: React.DragEvent) => {
     event.preventDefault();
+    event.stopPropagation();
     dragDepthRef.current = 0;
     setDropHover(false);
-    // Folders are passed through too: local_audio_scan accepts them like the file dialog.
-    const paths = droppedPaths(event.dataTransfer);
-    if (paths.length > 0) {
-      onDropFiles(paths);
-      return;
-    }
-    const url = droppedUrl(event.dataTransfer);
-    if (url) onDropLink(url);
+    importDropDataTransfer(event.dataTransfer);
   };
   /* null = idle, string = the draft name being edited. */
   const [saveDraft, setSaveDraft] = useState<string | null>(null);
@@ -1298,7 +1294,7 @@ const DjQueue = memo(function DjQueue({
   return (
     <div
       data-dj-queue
-      title="Drop audio files or a link from your browser here to add to the queue"
+      title="Drop songs, playlists, audio files or a browser link here to add to the queue"
       onDragEnter={handleDragEnter}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
@@ -1965,35 +1961,10 @@ export function DJMode({ session, playerController, onClose }: DJModeProps) {
   }, [playerController]);
 
   /**
-   * OS files dragged onto the queue panel: the same scan-and-queue path as "Add from PC" —
-   * `local_audio_scan` takes plain file paths as well as folders — so dropped music lands on
-   * the queue ready to load on a deck.
+   * OS files, browser links and in-app drags dropped onto the queue panel are imported by
+   * `importDropDataTransfer` (see the DjQueue handlers) — the same scan/resolve-and-queue
+   * paths as "Add from PC" and the search box.
    */
-  const handleDropFiles = useCallback(async (paths: string[]) => {
-    if (!paths.length) return;
-    try {
-      const tracks = await scanLocalAudioPaths(paths);
-      if (tracks.length) playerController.addTracksToQueue(tracks);
-    } catch (error) {
-      logInternalError("DJMode.dropFiles failed", error);
-    }
-  }, [playerController]);
-
-  /**
-   * A link dragged out of a browser onto the queue panel: resolved like a pasted link, and
-   * when it names a track that track goes on the queue ready to load on a deck. Anything else
-   * (playlists, artists, non-YouTube URLs) is ignored — the search box already opens those.
-   */
-  const handleDropLink = useCallback(async (url: string) => {
-    try {
-      const resolved = await libraryController.resolveLink(url);
-      if (!resolved || resolved.kind !== "track") return;
-      const track = await libraryController.getTrack(resolved.id);
-      playerController.addToQueue(track);
-    } catch (error) {
-      logInternalError("DJMode.dropLink failed", error);
-    }
-  }, [playerController]);
 
   /** A queue row's trash button: drop the track at this index from the queue. */
   const handleRemoveFromQueue = useCallback(
@@ -2081,8 +2052,6 @@ export function DJMode({ session, playerController, onClose }: DJModeProps) {
               onLoadB={loadOnDeckB}
               onDragTarget={setDragTarget}
               onAddLocalFiles={handleAddLocalFiles}
-              onDropFiles={handleDropFiles}
-              onDropLink={handleDropLink}
               onRemove={handleRemoveFromQueue}
             />
           </div>

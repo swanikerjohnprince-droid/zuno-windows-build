@@ -265,6 +265,7 @@ export function AlbumView({ album, playerController, libraryController }: AlbumV
                     isSelected={selection.isSelected(track.id)}
                     isSelectionActive={selection.isActive}
                     onToggleSelected={() => selection.toggle(track.id, index)}
+                    getDragTracks={selection.getSelectedTracks}
                     onSelect={(event) => {
                       if (selection.handleRowClick(event, index)) return;
                       void playerController.playTrackById(track.id, visibleTracks);

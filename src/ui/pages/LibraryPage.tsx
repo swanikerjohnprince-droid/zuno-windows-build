@@ -448,6 +448,7 @@ export function LibraryPage({
                 isSelected={selection.isSelected(track.id)}
                 isSelectionActive={selection.isActive}
                 onToggleSelected={() => selection.toggle(track.id, index)}
+                getDragTracks={selection.getSelectedTracks}
                 onSelect={(event) => playSong(track, index, event)}
                 onContextMenu={(event) => openTrackMenu(event, track)}
                 onQuickAdd={() => openPlaylistPicker(track)}

@@ -27,6 +27,7 @@ import {
 } from "@/ui/icons";
 import type { Album, Playlist } from "../../datasource/types";
 import { libraryController, useLibraryState } from "../../player/playerStore";
+import { writeDragPayload } from "../dragPayload";
 import {
   getRecentPlaylistTimestamp,
   subscribeToRecentPlaylists,
@@ -440,19 +441,13 @@ function SidebarAlbumArtwork({ album }: { album: Album }) {
 
 
 function SidebarPlaylistArtwork({ playlist }: { playlist: Playlist }) {
-  if (isLikedSongsId(playlist.id, playlist.kind)) {
-    return <img className={ARTWORK_TILE} src={likedSongsCover} alt="" />;
-  }
-
-  if (playlist.kind === "local") {
-    return (
-      <div className={ARTWORK_FALLBACK}>
-        <FolderIcon size={22} aria-hidden="true" />
-      </div>
-    );
-  }
-
-  return (
+  const artwork = isLikedSongsId(playlist.id, playlist.kind) ? (
+    <img className={ARTWORK_TILE} src={likedSongsCover} alt="" />
+  ) : playlist.kind === "local" ? (
+    <div className={ARTWORK_FALLBACK}>
+      <FolderIcon size={22} aria-hidden="true" />
+    </div>
+  ) : (
     <TrackArtwork
       className={ARTWORK_TILE}
       size={ARTWORK_TILE_PX}
@@ -461,6 +456,27 @@ function SidebarPlaylistArtwork({ playlist }: { playlist: Playlist }) {
       retryOnError
       variant="playlist"
     />
+  );
+
+  /*
+   * The cover is the playlist's drag handle for queueing it whole: draggable on its own, and
+   * its pointerdown never reaches the row, so even in "custom" sort — where the row's own
+   * pointer gesture drag-reorders — dragging the cover starts a queue drag. stopPropagation
+   * on dragstart keeps the row's onDragStart from stamping the same payload a second time.
+   */
+  return (
+    <span
+      draggable
+      className="block shrink-0"
+      title={`Drag onto the queue to add all of “${playlist.title}”`}
+      onPointerDown={(event) => event.stopPropagation()}
+      onDragStart={(event) => {
+        event.stopPropagation();
+        writeDragPayload(event.dataTransfer, { kind: "playlist", playlist });
+      }}
+    >
+      {artwork}
+    </span>
   );
 }
 
@@ -1350,6 +1366,15 @@ export function Sidebar({
                     onPointerDown={(event) => handleSidebarItemPointerDown(event, playlist.id, "playlists")}
                     onClick={() => handleSidebarItemClick(() => onNavigatePlaylist(playlist))}
                     onContextMenu={(event) => openPlaylistMenu(event, playlist)}
+                    /*
+                     * Whole-row queue drag when the row's pointer gesture is free. In
+                     * "custom" sort that gesture reorders instead, and the artwork cover
+                     * is the drag handle — see SidebarPlaylistArtwork.
+                     */
+                    draggable={!canReorder}
+                    onDragStart={(event) => {
+                      writeDragPayload(event.dataTransfer, { kind: "playlist", playlist });
+                    }}
                   >
                     <SidebarPlaylistArtwork playlist={playlist} />
                     {!shouldHideText && (

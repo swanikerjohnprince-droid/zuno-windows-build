@@ -56,6 +56,7 @@ import { cn } from "@/lib/utils";
 import { TitleBar } from "./components/TitleBar";
 import { PlayerBar } from "./components/player/PlayerBar";
 import { QueuePanel } from "./components/player/QueuePanel";
+import { importDropDataTransfer } from "./dropImport";
 import { useQueuePanelCollapsed } from "./settings/queuePanel";
 import { useNativeWindowControls } from "./settings/windowControls";
 
@@ -2065,6 +2066,31 @@ useEffect(() => {
 
   const cleanup = setupListeners();
   return () => { cleanup.then(fn => fn?.()); };
+}, []);
+
+/*
+ * App-level drop fallback. With the webview's own drag-drop handler off
+ * (`dragDropEnabled: false` in tauri.conf.json), OS drags — files, folders, browser links —
+ * and in-app track/playlist drags arrive as HTML5 events anywhere in the window. The queue
+ * panel and the DJ queue stopPropagation on the drops they handle, so anything reaching this
+ * listener landed somewhere without a zone of its own, and still means "add to the queue".
+ * preventDefault on dragover is what allows a drop at all; without it the drag is cancelled.
+ */
+useEffect(() => {
+  const handleDragOver = (event: DragEvent) => {
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+  };
+  const handleDrop = (event: DragEvent) => {
+    event.preventDefault();
+    if (event.dataTransfer) importDropDataTransfer(event.dataTransfer);
+  };
+  window.addEventListener("dragover", handleDragOver);
+  window.addEventListener("drop", handleDrop);
+  return () => {
+    window.removeEventListener("dragover", handleDragOver);
+    window.removeEventListener("drop", handleDrop);
+  };
 }, []);
 
 

@@ -22,6 +22,7 @@ import { libraryController, useLibraryState } from "../../player/playerStore";
 import { useTrackContextMenu } from "./TrackContextMenu";
 import { ArtistLinks } from "./ArtistLinks";
 import { TrackArtwork } from "./TrackArtwork";
+import { writeDragPayload } from "../dragPayload";
 
 /**
  * Anything else a caller needs on the underlying button — the playlist page attaches
@@ -73,6 +74,14 @@ interface TrackRowProps extends PassthroughButtonProps {
   className?: string;
   /** Rendered inside the row: drag indicators and the like. */
   children?: ReactNode;
+  /**
+   * Lets the row start an HTML5 drag carrying its track — or the whole selection, when this
+   * row is part of one — so it can be dropped on a queue. Off where the row's pointer
+   * gesture is already claimed by a drag-reorder (the playlist page passes `false`).
+   */
+  queueDrag?: boolean;
+  /** The list's current selection; read at drag time, not render time. */
+  getDragTracks?: () => Track[];
 }
 
 /**
@@ -369,6 +378,8 @@ export const TrackRow = memo(function TrackRow({
   trailing,
   className,
   children,
+  queueDrag = true,
+  getDragTracks,
   ...buttonProps
 }: TrackRowProps) {
   /*
@@ -386,6 +397,7 @@ export const TrackRow = memo(function TrackRow({
     onQuickAdd,
     onQuickAddToQueue,
     onToggleSelected,
+    getDragTracks,
   });
   handlersRef.current = {
     onSelect,
@@ -393,6 +405,7 @@ export const TrackRow = memo(function TrackRow({
     onQuickAdd,
     onQuickAddToQueue,
     onToggleSelected,
+    getDragTracks,
   };
 
   const handleSelect = useCallback(
@@ -410,6 +423,24 @@ export const TrackRow = memo(function TrackRow({
   );
   const handleToggleSelected = useCallback(() => handlersRef.current.onToggleSelected?.(), []);
 
+  /*
+   * Starts a queue drag. A selected row carries the whole selection, like a file manager;
+   * an unselected row carries just itself. The payload embeds the full tracks — a local
+   * file's track cannot be re-fetched from its id — so the drop target needs nothing else.
+   */
+  const handleDragStart = useCallback(
+    (event: React.DragEvent<HTMLButtonElement>) => {
+      const getSelected = handlersRef.current.getDragTracks;
+      const tracks = isSelectionActive && isSelected && getSelected ? getSelected() : [track];
+      if (tracks.length === 0) {
+        event.preventDefault();
+        return;
+      }
+      writeDragPayload(event.dataTransfer, { kind: "tracks", tracks });
+    },
+    [isSelectionActive, isSelected, track],
+  );
+
   /* Whether this list does multi-select at all. Browse and search rows do not pass a handler,
      and must keep their play-on-hover glyph rather than gain a checkbox that does nothing. */
   const canSelect = Boolean(onToggleSelected);
@@ -418,6 +449,9 @@ export const TrackRow = memo(function TrackRow({
     <button
       {...buttonProps}
       type="button"
+      /* After the spread so no caller passthrough can re-enable drag where it is off. */
+      draggable={queueDrag}
+      onDragStart={queueDrag ? handleDragStart : undefined}
       onClick={handleSelect}
       /* Kept conditional: whether the prop was supplied still decides whether a handler is
          attached at all, only its identity is ignored. */

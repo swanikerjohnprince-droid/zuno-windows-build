@@ -31,6 +31,7 @@ import {
 } from "../../settings/queuePanel";
 import { ArtistLinks } from "../ArtistLinks";
 import { TrackArtwork } from "../TrackArtwork";
+import { importDropDataTransfer } from "../../dropImport";
 import { SquareAltArrowLeftIcon, SquareAltArrowRightIcon } from "@solar-icons/react/linear";
 
 interface QueuePanelProps {
@@ -449,6 +450,45 @@ export function QueuePanel({ onClose }: QueuePanelProps) {
   const dropTargetRef = useRef(dropTarget);
   dropTargetRef.current = dropTarget;
 
+  /* True while an HTML5 drag (in-app tracks/playlist, OS files, a browser link) hovers the panel. */
+  const [dropHover, setDropHover] = useState(false);
+  /* Enter/leave fire per child element, so the hover clears only when the panel is left. */
+  const html5DragDepthRef = useRef(0);
+
+  /*
+   * The panel as a drop zone: in-app drags (track rows, sidebar playlists) under the zuno
+   * MIME, OS files/folders and browser links, all imported by importDropDataTransfer.
+   * preventDefault on dragover is what makes the element a drop target at all; stopPropagation
+   * keeps the window-level fallback in App from importing the same drop twice. This is
+   * separate from the pointer-based reorder above — a queue row is not HTML5-draggable, so
+   * the two gestures never compete.
+   */
+  const handleHtml5DragEnter = (event: React.DragEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    html5DragDepthRef.current += 1;
+    setDropHover(true);
+  };
+  const handleHtml5DragOver = (event: React.DragEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = "copy";
+    setDropHover(true);
+  };
+  const handleHtml5DragLeave = (event: React.DragEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    html5DragDepthRef.current = Math.max(0, html5DragDepthRef.current - 1);
+    if (html5DragDepthRef.current === 0) setDropHover(false);
+  };
+  const handleHtml5Drop = (event: React.DragEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    html5DragDepthRef.current = 0;
+    setDropHover(false);
+    importDropDataTransfer(event.dataTransfer);
+  };
+
   const collapsed = useQueuePanelCollapsed();
   const view = useQueuePanelView();
   const { queue, queueIndex, manualQueueLength, stopAfterQueueIndex, queueWindowStart, history } =
@@ -767,12 +807,23 @@ export function QueuePanel({ onClose }: QueuePanelProps) {
     <aside
       ref={panelRef}
       className={cn(
-        "flex h-full flex-col overflow-y-auto overscroll-contain",
+        "relative flex h-full flex-col overflow-y-auto overscroll-contain",
         // Dragging over rows must not select their text.
         draggedIndex !== null && "select-none",
+        dropHover && "ring-2 ring-inset ring-primary",
       )}
       aria-label={view === "history" ? "Play history" : "Queue"}
+      title="Drop songs, playlists, audio files or a browser link here to add to the queue"
+      onDragEnter={handleHtml5DragEnter}
+      onDragOver={handleHtml5DragOver}
+      onDragLeave={handleHtml5DragLeave}
+      onDrop={handleHtml5Drop}
     >
+      {dropHover && (
+        <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center bg-primary/15 text-xs font-bold tracking-widest text-primary">
+          DROP TO ADD TO QUEUE
+        </div>
+      )}
       <header
         className={cn(
           "sticky top-0 z-10 flex shrink-0 items-center gap-1 bg-card",

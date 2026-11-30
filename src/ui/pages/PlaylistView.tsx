@@ -911,6 +911,10 @@ export function PlaylistView({ playlist, playerController, libraryController }: 
                   isSelected={selection.isSelected(track.id)}
                   isSelectionActive={selection.isActive}
                   onToggleSelected={() => selection.toggle(track.id, index)}
+                  getDragTracks={selection.getSelectedTracks}
+                  /* The row's pointer gesture here is drag-reorder, so HTML5 queue drags
+                     stay off — use the quick-add-to-queue button or drag from another list. */
+                  queueDrag={false}
                   onSelect={(event) => {
                     // A drag that ended on this row must not also count as a click.
                     if (suppressClickRef.current) {
