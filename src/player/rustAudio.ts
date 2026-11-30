@@ -18,7 +18,7 @@ import type { RustAudioSource } from "../datasource/types";
 
 export type { RustAudioSource };
 
-type PositionEvent = {
+export type PositionEvent = {
   trackId: string;
   positionSec: number;
   durationSec: number;
@@ -26,11 +26,19 @@ type PositionEvent = {
 
 type EndedEvent = { trackId: string };
 
+/**
+ * Dispatched on `window` when the Rust standby deck ran out of audio — its track finished, or its
+ * stream died mid-play. DJ Mode's Deck B listens so it can reload/resume the deck instead of
+ * showing a playing deck that is silently producing nothing.
+ */
+export const STANDBY_ENDED_EVENT = "zuno-dj-standby-ended";
+
 let positionSec = 0;
 let durationSec = 0;
 let positionTrackId: string | null = null;
 let endedListener: (() => void) | null = null;
 let outputChangedListener: (() => void) | null = null;
+let standbyEndedListener: ((event: PositionEvent) => void) | null = null;
 let unlisten: Promise<UnlistenFn[]> | null = null;
 
 /*
@@ -63,6 +71,11 @@ function ensureListening(): Promise<UnlistenFn[]> {
         positionSec = 0;
         positionTrackId = null;
       }),
+      // The standby deck is not covered by `ended`: a cued deck whose stream died mid-play emptied
+      // its sink with no signal at all, so it gets its own event, carrying where it stopped.
+      listen<PositionEvent>("native-audio-standby-ended", (event) => {
+        standbyEndedListener?.(event.payload);
+      }),
     ]);
   }
   return unlisten;
@@ -76,6 +89,15 @@ export function setEndedListener(listener: (() => void) | null): void {
 /** Called when Rust moved the stream to a new OS default output and both decks were emptied. */
 export function setOutputChangedListener(listener: (() => void) | null): void {
   outputChangedListener = listener;
+  if (listener) void ensureListening();
+}
+
+/**
+ * Called when the Rust standby deck ran out of audio — the track finished or the stream died
+ * mid-play — with the position and duration it stopped at.
+ */
+export function setStandbyEndedListener(listener: ((event: PositionEvent) => void) | null): void {
+  standbyEndedListener = listener;
   if (listener) void ensureListening();
 }
 

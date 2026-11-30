@@ -1322,31 +1322,50 @@ impl Engine {
 
     fn tick(&mut self) {
         let index = self.active;
-        let Some(track_id) = self.decks[index].track_id.clone() else { return };
+        if let Some(track_id) = self.decks[index].track_id.clone() {
+            /*
+             * An empty sink means the decoder ran out, which is the only end-of-track signal there
+             * is. Suppressed mid-fade: the outgoing deck emptying there is the transition working,
+             * not the new track finishing.
+             */
+            if self.playing && self.fade.is_none() && self.decks[index].sink.empty() {
+                self.decks[index].clear();
+                self.playing = false;
+                let _ = self.app.emit("native-audio-ended", EndedEvent { track_id });
+            } else if self.playing {
+                let _ = self.app.emit(
+                    "native-audio-position",
+                    PositionEvent {
+                        track_id,
+                        position_sec: self.decks[index].position_sec(),
+                        duration_sec: self.decks[index].duration_sec,
+                    },
+                );
+            }
+        }
 
         /*
-         * An empty sink means the decoder ran out, which is the only end-of-track signal there
-         * is. Suppressed mid-fade: the outgoing deck emptying there is the transition working,
-         * not the new track finishing.
+         * The standby deck gets the same empty-sink check. A cued deck whose stream died mid-play
+         * empties its sink and — with only the active deck watched — went silently quiet while the
+         * UI still showed it playing. A deck that is merely cued (paused with its source queued)
+         * is not empty, so this fires only once playback actually ran out. Skipped mid-fade, when
+         * the standby is the outgoing deck and emptying there is the transition working.
          */
-        if self.playing && self.fade.is_none() && self.decks[index].sink.empty() {
-            self.decks[index].clear();
-            self.playing = false;
-            let _ = self.app.emit("native-audio-ended", EndedEvent { track_id });
-            return;
+        if self.fade.is_none() {
+            let standby_index = self.standby();
+            let standby_track = self.decks[standby_index].track_id.clone();
+            if let Some(track_id) = standby_track {
+                if self.decks[standby_index].sink.empty() {
+                    let event = PositionEvent {
+                        track_id,
+                        position_sec: self.decks[standby_index].position_sec(),
+                        duration_sec: self.decks[standby_index].duration_sec,
+                    };
+                    self.decks[standby_index].clear();
+                    let _ = self.app.emit("native-audio-standby-ended", event);
+                }
+            }
         }
-
-        if !self.playing {
-            return;
-        }
-        let _ = self.app.emit(
-            "native-audio-position",
-            PositionEvent {
-                track_id,
-                position_sec: self.decks[index].position_sec(),
-                duration_sec: self.decks[index].duration_sec,
-            },
-        );
     }
 }
 

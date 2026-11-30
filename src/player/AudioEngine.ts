@@ -155,6 +155,21 @@ function routeRustEnded(): void {
   });
 }
 
+/*
+ * Same one-subscription-per-process rule as `routeRustEnded`, for the standby deck's own end
+ * signal: the active deck's `ended` does not cover it, and Rust reports a standby that ran dry
+ * separately. Every engine checks the id against its own standby bookkeeping, so each tab clears
+ * only its own state, and the engine actually holding that track forwards it to the DJ surface.
+ */
+let rustStandbyEndedRouted = false;
+function routeRustStandbyEnded(): void {
+  if (rustStandbyEndedRouted) return;
+  rustStandbyEndedRouted = true;
+  rustAudio.setStandbyEndedListener((event) => {
+    for (const engine of audioEngines) engine.handleRustStandbyEnded(event);
+  });
+}
+
 function isPlayerStateTimeout(error: unknown): boolean {
   return error instanceof Error
     && /^Timed out waiting for YouTube player state: /.test(error.message);
@@ -488,6 +503,21 @@ export class AudioEngine {
     this.endedAt = { positionSec: this.getCurrentTime(), durationSec: this.getDuration() };
     this.rustTrackId = null;
     this.onEnded?.();
+  }
+
+  /**
+   * Called by the process-wide Rust standby-end router. Rust clears a standby deck that ran dry
+   * (track finished, or a stream that died mid-play) and reports where it stopped; forget the id
+   * so the next `cueTrack` reloads instead of early-returning on a stale one, and forward the
+   * event to the DJ surface, which owns the deck's visible state.
+   */
+  handleRustStandbyEnded(event: rustAudio.PositionEvent): void {
+    if (event.trackId !== this.rustStandbyTrackId) return;
+    this.rustStandbyTrackId = null;
+    this.rustStandbyDurationSec = 0;
+    window.dispatchEvent(
+      new CustomEvent<rustAudio.PositionEvent>(rustAudio.STANDBY_ENDED_EVENT, { detail: event }),
+    );
   }
 
   /** Position and duration as of the last `ended`. Consumed once. */
@@ -930,8 +960,16 @@ export class AudioEngine {
     if (this.rustStandbyTrackId === trackId) return;
 
     routeRustEnded();
+    routeRustStandbyEnded();
     this.rustStandbyDurationSec = await rustAudio.load(trackId, source, durationSec, true);
     this.rustStandbyTrackId = trackId;
+    // `loadRustAudio` re-sends the global rate after every active-deck load; the standby path
+    // never passes through it, so without this a Deck B cued before any active load ran at the
+    // engine's startup rate (1.0) instead of the global playback rate — the one speed factor that
+    // lives outside the deck's own fader.
+    await rustAudio.setRate(this.playbackRate).catch((error: unknown) => {
+      rustAudio.warn("AudioEngine rust standby rate sync failed", error);
+    });
     // Same as the active deck: a deck that has just been given a track starts at 1.0.
     await rustAudio
       .setDeckTempos(this.deckTempos[0], this.deckTempos[1])

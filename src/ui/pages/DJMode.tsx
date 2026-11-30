@@ -6,6 +6,7 @@ import type { PlayerSession } from "../../player/PlayerController";
 import { TrackArtwork } from "../components/TrackArtwork";
 import { cn } from "@/lib/utils";
 import { OUTPUT_RESET_EVENT } from "../settings/audioOutputDevice";
+import { STANDBY_ENDED_EVENT, type PositionEvent as StandbyEndedDetail } from "../../player/rustAudio";
 import {
   RELIABLE_CONFIDENCE,
   RELIABLE_KEY_CONFIDENCE,
@@ -1514,27 +1515,105 @@ export function DJMode({ session, playerController, onClose }: DJModeProps) {
 
   // The output stream gets reopened when a different device is chosen or the OS default moves, and
   // that empties both decks. Deck A is reloaded by whoever reopened it; Deck B is only ever
-  // loaded by this component, so it has to put itself back: re-cue it, show it as stopped (it
-  // is — nothing is playing on a deck that was just created), and re-send the mixer levels,
-  // which a fresh deck starts without. A ref, not state: this subscription must not be torn
+  // loaded by this component, so it has to put itself back: re-cue it, re-send the mixer levels
+  // (a fresh deck starts without them) — and start it again if it was playing, or the reopen
+  // reads as Deck B randomly going quiet. A ref, not state: these subscriptions must not be torn
   // down and re-added on every render just to see the latest Deck B.
-  const outputResetRef = useRef({ deckB, deckMixVolumes, playerController, reapplyTempos: djTempo.reapplyTempos });
-  outputResetRef.current = { deckB, deckMixVolumes, playerController, reapplyTempos: djTempo.reapplyTempos };
+  const deckBRef = useRef({
+    deckB,
+    deckBPlaying,
+    deckBPosition,
+    deckBDuration,
+    deckMixVolumes,
+    playerController,
+    reapplyTempos: djTempo.reapplyTempos,
+    startedAtFor: djTempo.startedAtFor,
+  });
+  deckBRef.current = {
+    deckB,
+    deckBPlaying,
+    deckBPosition,
+    deckBDuration,
+    deckMixVolumes,
+    playerController,
+    reapplyTempos: djTempo.reapplyTempos,
+    startedAtFor: djTempo.startedAtFor,
+  };
   useEffect(() => {
     const onReset = () => {
-      const { deckB: current, deckMixVolumes: volumes, playerController: controller, reapplyTempos } = outputResetRef.current;
+      const { deckB: current, deckBPlaying: wasPlaying, deckMixVolumes: volumes, playerController: controller, reapplyTempos, startedAtFor } = deckBRef.current;
       setDeckBPlaying(false);
       setDeckBStartedAt(null);
+      setDeckBPosition(0);
       if (!current) return;
       void controller.cueTrack(current).then((ready) => {
         if (!ready) return;
         setDeckBDuration(controller.getCuedDuration(current));
         void controller.setDjDeckVolumes(volumes[0], volumes[1]);
         reapplyTempos();
+        // The reopen created a fresh, paused deck: a Deck B that was playing has to be started
+        // again, not just re-cued.
+        if (!wasPlaying) return;
+        void controller.playCuedTrack(current, volumes[1]).then((started) => {
+          if (!started) return;
+          setDeckBPlaying(true);
+          setDeckBStartedAt(startedAtFor(0));
+        });
       });
     };
     window.addEventListener(OUTPUT_RESET_EVENT, onReset);
     return () => window.removeEventListener(OUTPUT_RESET_EVENT, onReset);
+  }, []);
+
+  /*
+   * Rust now reports when the *standby* deck's sink runs dry. Only the active deck was watched
+   * before, so a Deck B stream that died mid-play went silently quiet while still shown as
+   * playing. A deck that reached the end of its track just stops; one that died early is re-cued
+   * and resumed once — a persistently dead URL fails the cue's health probe, which arrives here
+   * as not-ready and simply leaves the deck marked stopped.
+   */
+  const standbyRetryRef = useRef({ trackId: null as string | null, count: 0 });
+  useEffect(() => {
+    const onStandbyEnded = (event: Event) => {
+      const detail = (event as CustomEvent<StandbyEndedDetail>).detail;
+      const { deckB: current, deckBPlaying: wasPlaying, deckBDuration: duration, deckMixVolumes: volumes, playerController: controller, reapplyTempos, startedAtFor } = deckBRef.current;
+      if (!current || !detail || detail.trackId !== current.id) return;
+      const endedAt = detail.positionSec;
+      const total = detail.durationSec > 0 ? detail.durationSec : duration;
+      const diedEarly = total > 0 && total - endedAt > 5;
+      if (!wasPlaying || !diedEarly) {
+        setDeckBPlaying(false);
+        setDeckBStartedAt(null);
+        return;
+      }
+      if (standbyRetryRef.current.trackId !== current.id) {
+        standbyRetryRef.current = { trackId: current.id, count: 0 };
+      }
+      if (standbyRetryRef.current.count >= 1) {
+        setDeckBPlaying(false);
+        setDeckBStartedAt(null);
+        return;
+      }
+      standbyRetryRef.current.count += 1;
+      setDeckBPlaying(false);
+      setDeckBStartedAt(null);
+      void controller.cueTrack(current).then((ready) => {
+        if (!ready) return;
+        setDeckBDuration(controller.getCuedDuration(current));
+        void controller.setDjDeckVolumes(volumes[0], volumes[1]);
+        reapplyTempos();
+        void controller.seekCuedTrack(current, endedAt).then(() => {
+          void controller.playCuedTrack(current, volumes[1]).then((started) => {
+            if (!started) return;
+            setDeckBPosition(endedAt);
+            setDeckBPlaying(true);
+            setDeckBStartedAt(startedAtFor(endedAt));
+          });
+        });
+      });
+    };
+    window.addEventListener(STANDBY_ENDED_EVENT, onStandbyEnded);
+    return () => window.removeEventListener(STANDBY_ENDED_EVENT, onStandbyEnded);
   }, []);
 
   // mixAtoB awaits the whole native fade (and then a short ease) before it touches the mixer
