@@ -988,77 +988,87 @@ const QueueRow = memo(function QueueRow({
       // pan-y keeps the list scrollable by touch; only the grip below opts out of that.
       style={{ touchAction: "pan-y" }}
       className={cn(
-        "flex cursor-grab select-none items-center gap-3 rounded-xl px-3 py-2 hover:bg-white/5 active:cursor-grabbing",
+        "flex cursor-grab select-none flex-col gap-1 rounded-xl px-2.5 py-2 hover:bg-white/5 active:cursor-grabbing",
         (isA || isB) && "bg-primary/10 ring-1 ring-primary/20",
       )}
     >
-      <span
-        data-drag-handle
-        aria-hidden="true"
-        style={{ touchAction: "none" }}
-        className="grid size-6 shrink-0 place-items-center text-muted-foreground/60"
-      >
-        <svg width="10" height="14" viewBox="0 0 10 14" fill="currentColor">
-          <circle cx="2" cy="2" r="1.2" /><circle cx="8" cy="2" r="1.2" />
-          <circle cx="2" cy="7" r="1.2" /><circle cx="8" cy="7" r="1.2" />
-          <circle cx="2" cy="12" r="1.2" /><circle cx="8" cy="12" r="1.2" />
-        </svg>
-      </span>
-      <span className="w-5 text-center text-[10px] font-bold text-muted-foreground">{index + 1}</span>
-      <TrackArtwork artworkUrl={track.artworkUrl} className="size-9 rounded-lg" size={48} iconSize={15} />
-      <span className="min-w-0 flex-1">
-        {/* Same scrolling treatment as the deck titles: a long title scrolls instead of clipping. */}
-        <ScrollingText className="block text-xs font-medium">{track.title}</ScrollingText>
-        <span className="block truncate text-[10px] text-muted-foreground">{track.artist}</span>
-      </span>
-      {status && <span className="text-[9px] font-bold text-primary">{status}</span>}
-      <div className="flex shrink-0 gap-1">
-        <button
-          type="button"
-          disabled={isA}
-          onClick={() => onLoadA(track)}
-          aria-label={`Load ${track.title} on Deck A`}
-          title={isA ? "Already on Deck A" : "Load on Deck A"}
-          className={cn(
-            DECK_BUTTON,
-            isA
-              ? "bg-primary text-primary-foreground"
-              : "bg-muted text-muted-foreground hover:bg-primary hover:text-primary-foreground",
-          )}
+      {/* Top line: grip, artwork and the title — the title gets the whole row width minus
+          those two, because the queue column is narrow and the title is the part worth reading. */}
+      <div className="flex items-center gap-2">
+        <span
+          data-drag-handle
+          aria-hidden="true"
+          style={{ touchAction: "none" }}
+          className="grid size-5 shrink-0 place-items-center text-muted-foreground/60"
         >
-          A
-        </button>
-        <button
-          type="button"
-          // The same song may sit on both decks — that is a deliberate load — so only
-          // "already on B" disables this.
-          disabled={isB}
-          onClick={() => onLoadB(track)}
-          aria-label={`Load ${track.title} on Deck B`}
-          title={isB ? "Already on Deck B" : "Load on Deck B"}
-          className={cn(
-            DECK_BUTTON,
-            isB
-              ? "bg-primary text-primary-foreground"
-              : "bg-muted text-muted-foreground hover:bg-primary hover:text-primary-foreground",
-          )}
-        >
-          B
-        </button>
-        {onRemove && (
+          <svg width="9" height="12" viewBox="0 0 10 14" fill="currentColor">
+            <circle cx="2" cy="2" r="1.2" /><circle cx="8" cy="2" r="1.2" />
+            <circle cx="2" cy="7" r="1.2" /><circle cx="8" cy="7" r="1.2" />
+            <circle cx="2" cy="12" r="1.2" /><circle cx="8" cy="12" r="1.2" />
+          </svg>
+        </span>
+        <TrackArtwork artworkUrl={track.artworkUrl} className="size-8 shrink-0 rounded-lg" size={40} iconSize={13} />
+        <span className="min-w-0 flex-1">
+          {/* Same scrolling treatment as the deck titles: a long title scrolls instead of clipping. */}
+          <ScrollingText className="block text-xs font-semibold">{track.title}</ScrollingText>
+        </span>
+        {status && <span className="shrink-0 text-[9px] font-bold text-primary">{status}</span>}
+      </div>
+      {/* Bottom line, indented under the artwork: position, artist and the A/B/remove buttons,
+          out of the title's way. */}
+      <div className="flex items-center gap-2 pl-7">
+        <span className="w-4 shrink-0 text-center text-[9px] font-bold text-muted-foreground">{index + 1}</span>
+        <span className="min-w-0 flex-1 truncate text-[10px] text-muted-foreground">{track.artist}</span>
+        <div className="flex shrink-0 gap-1">
           <button
             type="button"
-            onClick={(event) => {
-              event.stopPropagation();
-              onRemove(index);
-            }}
-            aria-label={`Remove ${track.title} from the queue`}
-            title="Remove from queue"
-            className="grid size-7 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+            disabled={isA}
+            onClick={() => onLoadA(track)}
+            aria-label={`Load ${track.title} on Deck A`}
+            title={isA ? "Already on Deck A" : "Load on Deck A"}
+            className={cn(
+              DECK_BUTTON,
+              "size-6 text-[10px]",
+              isA
+                ? "bg-primary text-primary-foreground"
+                : "bg-muted text-muted-foreground hover:bg-primary hover:text-primary-foreground",
+            )}
           >
-            <TrashIcon size={13} aria-hidden="true" />
+            A
           </button>
-        )}
+          <button
+            type="button"
+            // The same song may sit on both decks — that is a deliberate load — so only
+            // "already on B" disables this.
+            disabled={isB}
+            onClick={() => onLoadB(track)}
+            aria-label={`Load ${track.title} on Deck B`}
+            title={isB ? "Already on Deck B" : "Load on Deck B"}
+            className={cn(
+              DECK_BUTTON,
+              "size-6 text-[10px]",
+              isB
+                ? "bg-primary text-primary-foreground"
+                : "bg-muted text-muted-foreground hover:bg-primary hover:text-primary-foreground",
+            )}
+          >
+            B
+          </button>
+          {onRemove && (
+            <button
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                onRemove(index);
+              }}
+              aria-label={`Remove ${track.title} from the queue`}
+              title="Remove from queue"
+              className="grid size-6 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+            >
+              <TrashIcon size={12} aria-hidden="true" />
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -1289,7 +1299,7 @@ const DjQueue = memo(function DjQueue({
       className={cn(
         // Beside the decks (wide) the queue fills its quarter column's full height; stacked
         // (narrow) it keeps the old 30rem cap and the page scrolls.
-        "relative flex max-h-[30rem] min-h-0 min-w-0 flex-1 flex-col rounded-2xl bg-card/60 p-4 @3xl/djmode:max-h-none",
+        "relative flex max-h-[30rem] min-h-0 min-w-0 flex-1 flex-col rounded-2xl bg-card/60 p-3 @3xl/djmode:max-h-none",
         dropHover && "ring-2 ring-primary",
       )}
     >
@@ -2065,18 +2075,17 @@ export function DJMode({ session, playerController, onClose }: DJModeProps) {
           />
             </div>
 
-            {/* The mixer sits under the decks. Wide: the same two-thirds share it had when it
-                sat beside the queue in the old bottom grid, centered in the right column.
-                Narrow: full width, as before. */}
-            <div className="min-w-0 rounded-2xl bg-card/60 p-5 @3xl/djmode:mx-auto @3xl/djmode:w-2/3">
-            <div className="mb-3 flex items-start justify-between gap-3">
+            {/* The mixer sits under the decks. Wide: narrower than the decks row above it,
+                centered in the right column. Narrow: full width, as before. */}
+            <div className="min-w-0 rounded-2xl bg-card/60 p-4 @3xl/djmode:mx-auto @3xl/djmode:w-3/5">
+            <div className="mb-2 flex items-start justify-between gap-3">
               <div>
                 <div className="text-xs font-bold tracking-widest">MIXER</div>
                 <div className="text-[10px] text-muted-foreground">A ← Crossfader → B</div>
               </div>
-              <div className="shrink-0 rounded-xl bg-white/5 px-4 py-2 text-center">
+              <div className="shrink-0 rounded-xl bg-white/5 px-3 py-1.5 text-center">
                 <div className="text-[10px] font-bold tracking-widest text-muted-foreground">CROSSFADER</div>
-                <div className="text-xl font-bold tabular-nums">{Math.round(crossfader)}%</div>
+                <div className="text-lg font-bold tabular-nums">{Math.round(crossfader)}%</div>
               </div>
             </div>
             <input
@@ -2110,13 +2119,13 @@ export function DJMode({ session, playerController, onClose }: DJModeProps) {
               );
             })()}
 
-            <div className="mt-4 flex items-center gap-3 border-t border-white/5 pt-4">
+            <div className="mt-3 flex items-center gap-3 border-t border-white/5 pt-3">
               <button
                 type="button"
                 onClick={() => void mixAtoB()}
                 disabled={!canMix}
                 className={cn(
-                  "flex shrink-0 items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-bold tracking-wide",
+                  "flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold tracking-wide",
                   canMix
                     ? "bg-primary text-primary-foreground shadow-lg shadow-primary/20 hover:bg-primary/90"
                     : "cursor-not-allowed bg-muted text-muted-foreground",
