@@ -745,7 +745,7 @@ export class LibraryController {
       }
       return addLocalTrackToPlaylist(track, playlist);
     }
-    // A shemen track has no YouTube id to send and no file path for a local playlist.
+    // Shemen and FLM tracks have no YouTube id to send and no file path for a local playlist.
     if (track.source !== "youtube") {
       throw new Error("Only YouTube Music songs can be added to playlists.");
     }

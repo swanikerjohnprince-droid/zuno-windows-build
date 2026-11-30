@@ -62,6 +62,11 @@ import {
   SHEMEN_TRACK_PREFIX,
 } from "../../player/shemenSearch";
 import {
+  FLM_TRACK_PREFIX,
+  flmStreamUrl,
+  getFlmTrackById,
+} from "../../player/firstLoveSearch";
+import {
   getDownloadQuality,
   getStreamingQuality,
   selectFormatForQuality,
@@ -456,6 +461,8 @@ export class YouTubeMusicDataSource extends DataSource {
    * expensive step, and DJ Mode asks again for cueing and analysis of the same track.
    */
   private readonly shemenStreamData = new Map<string, StreamData>();
+  /** FLM `getStreamData` results per track: the stream endpoint through the media server. */
+  private readonly flmStreamData = new Map<string, StreamData>();
   private readonly artistSubscriptionOverrides = new Map<string, { subscribed: boolean; expiresAt: number }>();
 
   constructor() {
@@ -4589,6 +4596,12 @@ export class YouTubeMusicDataSource extends DataSource {
       if (!shemenTrack) throw new Error(`No shemenmusic.com track for id ${trackId}.`);
       return shemenTrack;
     }
+    // FLM tracks likewise come from the in-memory firstlovemusic.org catalog.
+    if (trackId.startsWith(FLM_TRACK_PREFIX)) {
+      const flmTrack = await getFlmTrackById(trackId);
+      if (!flmTrack) throw new Error(`No firstlovemusic.org track for id ${trackId}.`);
+      return flmTrack;
+    }
     const cacheKey = `youtube-music:track:v1:${trackId}`;
     const cached = await getCachedJson<Track>(cacheKey);
 
@@ -6264,6 +6277,48 @@ export class YouTubeMusicDataSource extends DataSource {
         };
       }
       this.shemenStreamData.set(track.id, data);
+      return data;
+    }
+
+    /*
+     * FLM tracks are the same shape as shemen: `/api/stream/<uuid>` 302-redirects to a plain
+     * mp3 on the label's audio host, which the Rust downloader follows, so download through
+     * the media server — the loopback URL it returns plays on every engine mode. The track
+     * id's uuid *is* the stream id, so there is nothing to resolve first.
+     */
+    if (track.source === "flm") {
+      const cached = this.flmStreamData.get(track.id);
+      if (
+        cached?.sourceUrl
+        && (await invoke<boolean>("media_source_published", { url: cached.sourceUrl }))
+      ) {
+        return cached;
+      }
+      const payload = await invoke<NativeAudioSourcePayload>("fetch_audio_source", {
+        url: flmStreamUrl(track.id),
+        trackId: track.id,
+        mimeType: "audio/mpeg",
+      });
+      if (payload.byteLength === 0) {
+        throw new Error("First Love Music audio download returned no data.");
+      }
+      logInternalInfo("YouTubeMusicDataSource.getStreamData flm download success", {
+        trackId: track.id,
+        byteLength: payload.byteLength,
+        sourceUrl: payload.url,
+      });
+      const data: StreamData = { mimeType: payload.mimeType, sourceUrl: payload.url };
+      if (usesRustAudioEngine()) {
+        /* Same as shemen: the `media` reference resolves back to the published buffer on the
+           Rust side, which is what makes FLM tracks analysable and cueable on a deck. */
+        data.rustSource = {
+          kind: "media",
+          url: payload.url,
+          mimeType: payload.mimeType,
+          byteLength: payload.byteLength,
+        };
+      }
+      this.flmStreamData.set(track.id, data);
       return data;
     }
 

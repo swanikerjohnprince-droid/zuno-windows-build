@@ -1,7 +1,7 @@
 import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { SpinnerSteps } from "@/components/motion/loader";
-import { FolderIcon, MusicNoteIcon, PlayActiveIcon } from "@/ui/icons";
+import { FolderIcon, HeartIcon, MusicNoteIcon, PlayActiveIcon } from "@/ui/icons";
 import type {
   Album,
   Artist,
@@ -33,7 +33,7 @@ type SelectableItem =
   | { kind: "album"; album: Album }
   | { kind: "playlist"; playlist: Playlist };
 
-type SearchScope = "all" | "songs" | "artists" | "albums" | "playlists" | "instrumentals";
+type SearchScope = "all" | "songs" | "artists" | "albums" | "playlists" | "instrumentals" | "firstlove";
 
 const SCOPES: Array<{
   value: SearchScope;
@@ -56,6 +56,13 @@ const SCOPES: Array<{
     label: "Instrumentals",
     field: "tracks",
     count: (results) => results.tracks.filter((track) => track.source === "shemen").length,
+  },
+  // First Love Music tracks ride inside the mixed track list too; this scope shows only those.
+  {
+    value: "firstlove",
+    label: "First Love",
+    field: "tracks",
+    count: (results) => results.tracks.filter((track) => track.source === "flm").length,
   },
 ];
 
@@ -163,7 +170,7 @@ export function SearchResultsPage({
     const addLocal = (base: SearchResults): SearchResults => {
       let next = base;
       if (scope === "songs") {
-        // Non-YouTube matches (local files and shemen instrumentals) survive the deep search.
+        // Non-YouTube matches (local files, shemen instrumentals, First Love) survive the deep search.
         const extraTracks = results.tracks.filter((track) => track.source !== "youtube");
         const known = new Set(next.tracks.map((track) => track.id));
         const extra = extraTracks.filter((track) => !known.has(track.id));
@@ -184,10 +191,13 @@ export function SearchResultsPage({
     const source = deepResults ?? results;
     const narrowTracks = (tracks: Track[]) => (scope === "instrumentals"
       ? tracks.filter((track) => track.source === "shemen")
-      : tracks);
+      : scope === "firstlove"
+        ? tracks.filter((track) => track.source === "flm")
+        : tracks);
+    const trackScopes = scope === "songs" || scope === "instrumentals" || scope === "firstlove";
     const narrowed: SearchResults = {
       artists: scope === "artists" ? source.artists : [],
-      tracks: scope === "songs" || scope === "instrumentals" ? narrowTracks(source.tracks) : [],
+      tracks: trackScopes ? narrowTracks(source.tracks) : [],
       albums: scope === "albums" ? source.albums : [],
       playlists: scope === "playlists" ? source.playlists : [],
     };
@@ -198,7 +208,7 @@ export function SearchResultsPage({
     return addLocal(total > 0 || !deepResults ? narrowed : {
       ...EMPTY_RESULTS,
       artists: scope === "artists" ? results.artists : [],
-      tracks: scope === "songs" || scope === "instrumentals" ? narrowTracks(results.tracks) : [],
+      tracks: trackScopes ? narrowTracks(results.tracks) : [],
       albums: scope === "albums" ? results.albums : [],
       playlists: scope === "playlists" ? results.playlists : [],
     });
@@ -351,7 +361,8 @@ export function SearchResultsPage({
     "--search-enter-delay": `${Math.min(Math.max(index, 0), 18) * 28}ms`,
   } as CSSProperties), []);
 
-  /* One row shape for the Songs list; local files carry "Your files", shemen tracks "Instrumental". */
+  /* One row shape for the Songs list; local files carry "Your files", shemen tracks
+     "Instrumental", First Love tracks "First Love". */
   const renderTrackRow = (track: Track, displayIndex: number) => {
     const index = flatItems.findIndex(
       (item) => item.kind === "track" && item.track.id === track.id,
@@ -388,6 +399,12 @@ export function SearchResultsPage({
           <span className="flex shrink-0 items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
             <MusicNoteIcon size={11} aria-hidden="true" />
             Instrumental
+          </span>
+        )}
+        {track.source === "flm" && (
+          <span className="flex shrink-0 items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+            <HeartIcon size={11} aria-hidden="true" />
+            First Love
           </span>
         )}
         <PlayActiveIcon size={18} />

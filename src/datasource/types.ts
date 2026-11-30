@@ -1,4 +1,4 @@
-export type TrackSource = "youtube" | "local" | "shemen";
+export type TrackSource = "youtube" | "local" | "shemen" | "flm";
 
 export interface ArtistReference {
   id: string;

@@ -16,6 +16,11 @@ export class SearchController {
      * ahead of the remote ones, exactly like local files; the UI badges them "Instrumental".
      */
     private readonly searchShemen?: (query: string) => Promise<Track[]>,
+    /**
+     * Optional firstlovemusic.org search. Its tracks merge into the track results the same
+     * way; the UI badges them "First Love".
+     */
+    private readonly searchFlm?: (query: string) => Promise<Track[]>,
   ) {}
 
   async search(
@@ -27,20 +32,21 @@ export class SearchController {
       return { artists: [], tracks: [], albums: [], playlists: [] };
     }
 
-    // Local playlists are in memory, so they are available immediately; local and shemen
-    // tracks need their indexes, which answer in milliseconds once warm.
+    // Local playlists are in memory, so they are available immediately; local, shemen and
+    // FLM tracks need their indexes, which answer in milliseconds once warm.
     const localPlaylists = this.searchLocalPlaylists?.(normalizedQuery) ?? [];
 
     let localTracks: Track[] = [];
     let shemenTracks: Track[] = [];
+    let flmTracks: Track[] = [];
     // Emit whatever extras have landed straight away, so the preview shows something
     // while the network search is still running.
     const emitExtras = () => {
       if (!onUpdate) return;
-      if (localTracks.length > 0 || shemenTracks.length > 0 || localPlaylists.length > 0) {
+      if (localTracks.length > 0 || shemenTracks.length > 0 || flmTracks.length > 0 || localPlaylists.length > 0) {
         onUpdate({
           artists: [],
-          tracks: [...localTracks, ...shemenTracks],
+          tracks: [...localTracks, ...shemenTracks, ...flmTracks],
           albums: [],
           playlists: localPlaylists,
         });
@@ -65,10 +71,19 @@ export class SearchController {
           })
           .catch(() => [] as Track[])
       : Promise.resolve([] as Track[]);
+    const flmStream = this.searchFlm
+      ? this.searchFlm(normalizedQuery)
+          .then((tracks) => {
+            flmTracks = tracks;
+            emitExtras();
+            return tracks;
+          })
+          .catch(() => [] as Track[])
+      : Promise.resolve([] as Track[]);
 
     const mergedOnUpdate = onUpdate
       ? (results: SearchResults) =>
-          onUpdate(this.mergeExtras(results, [...localTracks, ...shemenTracks], localPlaylists))
+          onUpdate(this.mergeExtras(results, [...localTracks, ...shemenTracks, ...flmTracks], localPlaylists))
       : undefined;
 
     let remote: SearchResults;
@@ -80,14 +95,15 @@ export class SearchController {
       });
       remote = { artists: [], tracks, albums: [], playlists: [] };
     }
-    await Promise.all([localStream, shemenStream]);
-    return this.mergeExtras(remote, [...localTracks, ...shemenTracks], localPlaylists);
+    await Promise.all([localStream, shemenStream, flmStream]);
+    return this.mergeExtras(remote, [...localTracks, ...shemenTracks, ...flmTracks], localPlaylists);
   }
 
   /**
-   * Non-YouTube results (local files, shemenmusic) are mixed into their section ahead of the
-   * remote ones rather than split out; ids never collide across sources (they carry `local:`
-   * or `shemen:` prefixes). Callers badge those entries inline ("Your files" / "Instrumental").
+   * Non-YouTube results (local files, shemenmusic, firstlovemusic) are mixed into their
+   * section ahead of the remote ones rather than split out; ids never collide across sources
+   * (they carry `local:`, `shemen:` or `flm:` prefixes). Callers badge those entries inline
+   * ("Your files" / "Instrumental" / "First Love").
    */
   private mergeExtras(
     results: SearchResults,

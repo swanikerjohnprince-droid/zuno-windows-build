@@ -38,6 +38,9 @@ const FilesPage = lazy(() =>
 const ShemenPage = lazy(() =>
   import("./pages/ShemenPage").then((m) => ({ default: m.ShemenPage })),
 );
+const FirstLovePage = lazy(() =>
+  import("./pages/FirstLovePage").then((m) => ({ default: m.FirstLovePage })),
+);
 const SettingsPage = lazy(() =>
   import("./pages/SettingsPage").then((m) => ({ default: m.SettingsPage })));
 const LyricsView = lazy(() => import("./pages/LyricsView").then((m) => ({ default: m.LyricsView })));
@@ -135,8 +138,9 @@ import { hydratePlaybackSettings } from "../player/playbackSettings";
 const restoredSession = loadAppSession();
 
 /**
- * Files and Shemen are app-level destinations, so every launch opens them next to whatever tabs
- * the saved session restores; the persist effect then carries them forward like any other tab.
+ * Files, Shemen and First Love are app-level destinations, so every launch opens them next to
+ * whatever tabs the saved session restores; the persist effect then carries them forward like
+ * any other tab.
  */
 function withLaunchTabs(tabs: Tab[], nextTabId: number): { tabs: Tab[]; nextTabId: number } {
   const result = [...tabs];
@@ -146,6 +150,9 @@ function withLaunchTabs(tabs: Tab[], nextTabId: number): { tabs: Tab[]; nextTabI
   }
   if (!result.some((tab) => tab.view === "shemen")) {
     result.push({ id: String(id++), view: "shemen", title: "Shemen" });
+  }
+  if (!result.some((tab) => tab.view === "flm")) {
+    result.push({ id: String(id++), view: "flm", title: "First Love" });
   }
   return { tabs: result, nextTabId: id };
 }
@@ -246,6 +253,8 @@ function getNavigationKey(state: TabViewState): string {
       return "files";
     case "shemen":
       return "shemen";
+    case "flm":
+      return "flm";
   }
 }
 
@@ -1222,10 +1231,27 @@ export default function App() {
     setNextTabId((currentId) => currentId + 1);
   };
 
+  /* Same single-destination treatment as the Shemen tab: one First Love tab, no TabManager
+     entry — the page is a firstlovemusic.org browser with its own search, not a player tab. */
+  const createFlmTab = () => {
+    playerUIStore.setLyricsOpen(false);
+    const flmTab = tabs.find((tab) => tab.view === "flm");
+    if (flmTab) {
+      setActiveTabId(flmTab.id);
+      return;
+    }
+
+    const newId = nextTabId.toString();
+    setTabs((prevTabs) => [...prevTabs, { id: newId, view: "flm", title: "First Love" }]);
+    setActiveTabId(newId);
+    setNextTabId((currentId) => currentId + 1);
+  };
+
   const handlePickNewTab = (kind: NewTabKind) => {
     setNewTabPickerOpen(false);
     if (kind === "files") createFilesTab();
     else if (kind === "shemen") createShemenTab();
+    else if (kind === "flm") createFlmTab();
     else createTab();
   };
 
@@ -1808,6 +1834,7 @@ export default function App() {
         eventMatchesShortcut(event, keyboardShortcuts.search)
         && activeTab?.view !== "settings"
         && activeTab?.view !== "shemen"
+        && activeTab?.view !== "flm"
       ) {
         event.preventDefault();
         if (isSearchOpen) dismissSearch();
@@ -1828,7 +1855,7 @@ export default function App() {
       }
 
       if (eventMatchesShortcut(event, keyboardShortcuts.navigateBack)) {
-        if (isSearchOpen && activeTab?.view !== "settings" && activeTab?.view !== "shemen") {
+        if (isSearchOpen && activeTab?.view !== "settings" && activeTab?.view !== "shemen" && activeTab?.view !== "flm") {
           event.preventDefault();
           setIsSearchOpen(false);
           return;
@@ -2231,7 +2258,7 @@ useEffect(() => {
           onSidebarWidthChange={setSidebarWidth}
           onNavigateAlbum={handleNavigateAlbum}
           onNavigatePlaylist={handleNavigatePlaylist}
-          showSearchBar={!isDJMode && activeTab?.view !== "settings" && activeTab?.view !== "shemen" && !playerUIState.isLyricsOpen}
+          showSearchBar={!isDJMode && activeTab?.view !== "settings" && activeTab?.view !== "shemen" && activeTab?.view !== "flm" && !playerUIState.isLyricsOpen}
           onOpenSearch={() => setIsSearchOpen(true)}
           canGoBack={canNavigateBack}
           canGoForward={canNavigateForward}
@@ -2368,6 +2395,9 @@ useEffect(() => {
             )}
             {activeTab?.view === "shemen" && (
               <ShemenPage playerController={playerController} />
+            )}
+            {activeTab?.view === "flm" && (
+              <FirstLovePage playerController={playerController} />
             )}
             {activeTab?.view === "browse" && (
               <BrowsePage

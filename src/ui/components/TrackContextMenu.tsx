@@ -577,8 +577,8 @@ export function TrackContextMenuProvider({
               <span className="flex-1">Start radio</span>
             </button>
           )}
-          {/* Hidden for shemen tracks: they have no YouTube id to send and no file path for a local playlist. */}
-          {track?.source !== "shemen" && (
+          {/* Hidden for shemen/FLM tracks: they have no YouTube id to send and no file path for a local playlist. */}
+          {track && (track.source === "youtube" || track.source === "local") && (
           <button type="button" role="menuitem" className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm text-foreground transition-colors hover:bg-card disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring" onClick={openPicker}>
             <PlaylistAddIcon size={18} aria-hidden="true" />
             <span className="flex-1">Add to playlist</span>

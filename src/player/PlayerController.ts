@@ -523,7 +523,7 @@ export class PlayerController {
        * Only a track we know nothing about still has to wait.
        */
       let track: Track;
-      // Local and shemen rows already carry full metadata, so no getTrack round trip.
+      // Local, shemen and FLM rows already carry full metadata, so no getTrack round trip.
       if (queuedTrack && queuedTrack.source !== "youtube") {
         track = queuedTrack;
       } else if (knownTrack) {
@@ -1362,10 +1362,10 @@ export class PlayerController {
       }
 
       /*
-       * Local and shemen tracks both load through the fallback path: their StreamData carries
-       * a loopback sourceUrl rather than bytes or a Rust reference, which loadNativeFallback
-       * serves on every engine mode. On the Rust engine loadTrack would refuse a track with
-       * no rustSource, so this branch has to come before that dispatch.
+       * Local, shemen and FLM tracks all load through the fallback path: their StreamData
+       * carries a loopback sourceUrl rather than bytes or a Rust reference, which
+       * loadNativeFallback serves on every engine mode. On the Rust engine loadTrack would
+       * refuse a track with no rustSource, so this branch has to come before that dispatch.
        */
       if (track.source !== "youtube") {
         const audioData = await this.dataSource.getStreamData?.(track);
@@ -1608,9 +1608,9 @@ export class PlayerController {
       source = { kind: "file", path: track.localPath };
     } else if (isTrackDownloaded(track.id)) {
       source = { kind: "offline", trackId: track.id, mimeType: track.mimeType ?? "audio/mp4" };
-    } else if (track.source === "shemen") {
+    } else if (track.source === "shemen" || track.source === "flm") {
       /*
-       * Shemen audio is published to the media server by `getStreamData`; its `media`
+       * Shemen and FLM audio is published to the media server by `getStreamData`; its `media`
        * reference resolves to that in-process buffer on the Rust side, so analysis decodes
        * the same bytes playback uses instead of waiting on a deck buffer that never comes.
        *
@@ -1622,8 +1622,9 @@ export class PlayerController {
         const data = this.dataSource.getStreamData ? await this.dataSource.getStreamData(track) : null;
         source = data?.rustSource ?? null;
       } catch (error) {
-        logInternalWarn("PlayerController.getTrackAnalysis shemen source failed", {
+        logInternalWarn("PlayerController.getTrackAnalysis media-server source failed", {
           trackId: track.id,
+          source: track.source,
           error: error instanceof Error ? error.message : String(error),
         });
       }
@@ -1741,11 +1742,11 @@ export class PlayerController {
     const next = this.peekNextTrack();
     if (!next) return;
     /*
-     * Shemen tracks have no signed URL to resolve and load through the media server on
-     * demand, so there is nothing to warm — warming the download would fetch the whole
+     * Shemen and FLM tracks have no signed URL to resolve and load through the media server
+     * on demand, so there is nothing to warm — warming the download would fetch the whole
      * mp3 twice for the same play.
      */
-    if (next.source === "shemen") return;
+    if (next.source === "shemen" || next.source === "flm") return;
 
     /*
      * Metadata first, and for both engines.

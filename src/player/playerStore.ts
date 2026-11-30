@@ -6,6 +6,7 @@ import { PlayerController, type PlayerSession, type PlayerState } from "./Player
 import { SearchController } from "./SearchController";
 import { initLocalSearchIndex, searchLocalPlaylists, searchLocalTracks } from "./localSearch";
 import { initShemenIndex, searchShemenTracks } from "./shemenSearch";
+import { initFlmIndex, searchFlmTracks } from "./firstLoveSearch";
 import { TabManager } from "./TabManager";
 import { loadAppSession } from "./appSession";
 import { readSessionRestoreEnabled } from "../ui/settings/sessionRestore";
@@ -20,11 +21,13 @@ const dataSource = new YouTubeMusicDataSource();
 export const libraryController = new LibraryController(dataSource);
 initLocalSearchIndex();
 initShemenIndex();
+initFlmIndex();
 export const searchController = new SearchController(
   dataSource,
   searchLocalTracks,
   searchLocalPlaylists,
   searchShemenTracks,
+  searchFlmTracks,
 );
 /*
  * The offline queue needs a stream URL but must not depend on any particular data source, so
