@@ -18,10 +18,10 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,
-    "baseUrl": ".",
+    // No baseUrl: TS 7 removed it. paths without baseUrl resolve relative to this file (TS >= 4.1).
     "paths": {
       "@/*": [
-        "src/*"
+        "./src/*"
       ]
     }
   },
