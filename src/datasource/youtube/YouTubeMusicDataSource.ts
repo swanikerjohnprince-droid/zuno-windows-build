@@ -449,7 +449,10 @@ export class YouTubeMusicDataSource extends DataSource {
   private readonly playlistPageSessions = new Map<string, PlaylistPageSession>();
   private readonly trackRefreshPromises = new Map<string, Promise<Track>>();
   private readonly searchRefreshPromises = new Map<string, Promise<Track[]>>();
-  private readonly mixedSearchRefreshPromises = new Map<string, Promise<SearchResults>>();
+  private readonly mixedSearchRefreshPromises = new Map<string, Promise<{
+    value: SearchResults;
+    hydrated: Promise<SearchResults | null> | null;
+  }>>();
   private readonly artistRefreshPromises = new Map<string, Promise<ArtistPage>>();
   /** See `ARTIST_REFRESH_COOLDOWN_MS`. */
   private readonly artistRefreshedAt = new Map<string, number>();
@@ -5190,7 +5193,7 @@ export class YouTubeMusicDataSource extends DataSource {
     const cached = await getCachedJson<SearchResults>(cacheKey);
     if (cached && this.hasSearchResults(cached)) {
       globalThis.setTimeout(() => {
-        void this.refreshMixedSearch(normalizedQuery, cacheId, cacheKey)
+        void this.refreshMixedSearch(normalizedQuery, cacheId, cacheKey, onUpdate)
           .then(({ changed, value }) => {
             if (changed) onUpdate?.(value);
           })
@@ -5203,13 +5206,14 @@ export class YouTubeMusicDataSource extends DataSource {
       }, 0);
       return cached;
     }
-    return (await this.refreshMixedSearch(normalizedQuery, cacheId, cacheKey)).value;
+    return (await this.refreshMixedSearch(normalizedQuery, cacheId, cacheKey, onUpdate)).value;
   }
 
   private async refreshMixedSearch(
     query: string,
     cacheId: string,
     cacheKey: string,
+    onPartial?: (results: SearchResults) => void,
   ): Promise<{ changed: boolean; value: SearchResults }> {
     let refresh = this.mixedSearchRefreshPromises.get(cacheId);
     if (!refresh) {
@@ -5218,11 +5222,27 @@ export class YouTubeMusicDataSource extends DataSource {
       });
       this.mixedSearchRefreshPromises.set(cacheId, refresh);
     }
-    const value = await refresh;
-    return { changed: await setCachedJson(cacheKey, value), value };
+    const { value, hydrated } = await refresh;
+    const changed = await setCachedJson(cacheKey, value);
+    /*
+     * The artist artwork arrives after the results do — it costs a page request per artist,
+     * up to four of them. Writing it to the cache second (and streaming it out) keeps the
+     * two writes in order: the plain results first, the enriched ones over the top.
+     */
+    if (hydrated) {
+      void hydrated.then(async (enriched) => {
+        if (!enriched) return;
+        await setCachedJson(cacheKey, enriched);
+        onPartial?.(enriched);
+      });
+    }
+    return { changed, value };
   }
 
-  private async fetchMixedSearchFresh(query: string): Promise<SearchResults> {
+  private async fetchMixedSearchFresh(query: string): Promise<{
+    value: SearchResults;
+    hydrated: Promise<SearchResults | null> | null;
+  }> {
     const client = await this.getMusicClient();
     const [response, artistResponse] = await Promise.all([
       client.music.search(query),
@@ -5283,7 +5303,7 @@ export class YouTubeMusicDataSource extends DataSource {
         .filter((item): item is Album => Boolean(item)),
     ]);
 
-    const artists = await this.hydrateArtistArtwork(this.uniqueById([
+    const artists = this.uniqueById([
       ...shelfArtists,
       ...fromShelf(artistResponse?.artists, (item) => this.toArtist(item)),
       ...fallbackItems
@@ -5297,7 +5317,7 @@ export class YouTubeMusicDataSource extends DataSource {
         .map((item) => this.toArtist(item))
         .filter((item): item is Artist => Boolean(item)),
       ...this.artistsFromReferences([...tracks, ...albums], query),
-    ]));
+    ]);
 
     const results = {
       artists,
@@ -5305,10 +5325,31 @@ export class YouTubeMusicDataSource extends DataSource {
       albums,
       playlists: this.uniqueById(playlists),
     };
-    if (this.hasSearchResults(results)) return results;
+    if (this.hasSearchResults(results)) {
+      /*
+       * The artist artwork costs a page request per artist — up to four of them, each a
+       * network round trip. Awaiting them held the whole search hostage: the songs were
+       * already known, and the list did not appear until the artist cards had their
+       * pictures. It runs in the background instead, and the enriched results stream in
+       * behind the ones the caller already has.
+       */
+      const hydrated = this.hydrateArtistArtwork(artists)
+        .then((withArtwork) => ({ ...results, artists: withArtwork }))
+        .catch((error) => {
+          logInternalWarn("YouTubeMusicDataSource.search artist hydration failed", {
+            query,
+            error: error instanceof Error ? error.message : String(error),
+          });
+          return null;
+        });
+      return { value: results, hydrated };
+    }
 
     const fallbackTracks = await this.fetchSearchTracksFresh(query);
-    return { artists: [], tracks: fallbackTracks, albums: [], playlists: [] };
+    return {
+      value: { artists: [], tracks: fallbackTracks, albums: [], playlists: [] },
+      hydrated: null,
+    };
   }
 
   private hasSearchResults(results: SearchResults): boolean {

@@ -45,7 +45,15 @@ const SCOPES: Array<{
   count?: (results: SearchResults) => number;
 }> = [
   { value: "all", label: "All", field: "tracks" },
-  { value: "songs", label: "Songs", field: "tracks", category: "song" },
+  // Instrumentals are not songs: they keep their own scope below, so the Songs tab counts
+  // and lists the songs only.
+  {
+    value: "songs",
+    label: "Songs",
+    field: "tracks",
+    category: "song",
+    count: (results) => results.tracks.filter((track) => track.source !== "shemen").length,
+  },
   { value: "artists", label: "Artists", field: "artists", category: "artist" },
   { value: "albums", label: "Albums", field: "albums", category: "album" },
   { value: "playlists", label: "Playlists", field: "playlists", category: "playlist" },
@@ -65,6 +73,11 @@ const SCOPES: Array<{
     count: (results) => results.tracks.filter((track) => track.source === "flm").length,
   },
 ];
+
+/** Instrumentals are beat tracks, not songs — they belong in their own scope, not in Songs. */
+function isSong(track: Track): boolean {
+  return track.source !== "shemen";
+}
 
 const EMPTY_RESULTS: SearchResults = { artists: [], tracks: [], albums: [], playlists: [] };
 
@@ -170,8 +183,9 @@ export function SearchResultsPage({
     const addLocal = (base: SearchResults): SearchResults => {
       let next = base;
       if (scope === "songs") {
-        // Non-YouTube matches (local files, shemen instrumentals, First Love) survive the deep search.
-        const extraTracks = results.tracks.filter((track) => track.source !== "youtube");
+        // The non-YouTube songs (local files, First Love) survive the deep search. The
+        // instrumentals do not: they are beat tracks, and they have their own scope.
+        const extraTracks = results.tracks.filter((track) => track.source !== "youtube" && isSong(track));
         const known = new Set(next.tracks.map((track) => track.id));
         const extra = extraTracks.filter((track) => !known.has(track.id));
         if (extra.length > 0) next = { ...next, tracks: [...extra, ...next.tracks] };
@@ -193,7 +207,9 @@ export function SearchResultsPage({
       ? tracks.filter((track) => track.source === "shemen")
       : scope === "firstlove"
         ? tracks.filter((track) => track.source === "flm")
-        : tracks);
+        : scope === "songs"
+          ? tracks.filter(isSong)
+          : tracks);
     const trackScopes = scope === "songs" || scope === "instrumentals" || scope === "firstlove";
     const narrowed: SearchResults = {
       artists: scope === "artists" ? source.artists : [],

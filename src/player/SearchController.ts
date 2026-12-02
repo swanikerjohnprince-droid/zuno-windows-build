@@ -1,5 +1,6 @@
 import type { DataSource } from "../datasource/DataSource";
 import type { Playlist, SearchResults, Track } from "../datasource/types";
+import { rankSearchTracks } from "./searchRanking";
 
 export class SearchController {
   constructor(
@@ -39,17 +40,21 @@ export class SearchController {
     let localTracks: Track[] = [];
     let shemenTracks: Track[] = [];
     let flmTracks: Track[] = [];
+    /*
+     * The remote results as they were last seen.
+     *
+     * The extras below land on their own schedule, and a plain "here are the extras" update
+     * would replace the whole result set — wiping the artists and albums the remote search
+     * had already delivered. Merging into the last remote results instead keeps every
+     * section the user is waiting for.
+     */
+    let remoteResults: SearchResults = { artists: [], tracks: [], albums: [], playlists: [] };
     // Emit whatever extras have landed straight away, so the preview shows something
     // while the network search is still running.
     const emitExtras = () => {
       if (!onUpdate) return;
       if (localTracks.length > 0 || shemenTracks.length > 0 || flmTracks.length > 0 || localPlaylists.length > 0) {
-        onUpdate({
-          artists: [],
-          tracks: [...localTracks, ...shemenTracks, ...flmTracks],
-          albums: [],
-          playlists: localPlaylists,
-        });
+        onUpdate(this.mergeExtras(remoteResults, [...localTracks, ...shemenTracks, ...flmTracks], localPlaylists, normalizedQuery));
       }
     };
     const localStream = this.searchLocal
@@ -82,8 +87,10 @@ export class SearchController {
       : Promise.resolve([] as Track[]);
 
     const mergedOnUpdate = onUpdate
-      ? (results: SearchResults) =>
-          onUpdate(this.mergeExtras(results, [...localTracks, ...shemenTracks, ...flmTracks], localPlaylists))
+      ? (results: SearchResults) => {
+          remoteResults = results;
+          onUpdate(this.mergeExtras(results, [...localTracks, ...shemenTracks, ...flmTracks], localPlaylists, normalizedQuery));
+        }
       : undefined;
 
     let remote: SearchResults;
@@ -95,25 +102,34 @@ export class SearchController {
       });
       remote = { artists: [], tracks, albums: [], playlists: [] };
     }
+    remoteResults = remote;
     await Promise.all([localStream, shemenStream, flmStream]);
-    return this.mergeExtras(remote, [...localTracks, ...shemenTracks, ...flmTracks], localPlaylists);
+    return this.mergeExtras(remote, [...localTracks, ...shemenTracks, ...flmTracks], localPlaylists, normalizedQuery);
   }
 
   /**
    * Non-YouTube results (local files, shemenmusic, firstlovemusic) are mixed into their
-   * section ahead of the remote ones rather than split out; ids never collide across sources
-   * (they carry `local:`, `shemen:` or `flm:` prefixes). Callers badge those entries inline
-   * ("Your files" / "Instrumental" / "First Love").
+   * section rather than split out; ids never collide across sources (they carry `local:`,
+   * `shemen:` or `flm:` prefixes). Callers badge those entries inline ("Your files" /
+   * "Instrumental" / "First Love").
+   *
+   * The merged list is then ranked by how close each result is to the query. The sources
+   * answer in whatever order they arrive — the local index, shemenmusic, firstlovemusic and
+   * YouTube Music each have their own idea of what matters — so without this the list read
+   * as "whatever landed first" rather than "the closest match".
    */
   private mergeExtras(
     results: SearchResults,
     extraTracks: Track[],
     localPlaylists: Playlist[],
+    query: string,
   ): SearchResults {
-    if (!extraTracks.length && !localPlaylists.length) return results;
+    if (!extraTracks.length && !localPlaylists.length) {
+      return { ...results, tracks: rankSearchTracks(results.tracks, query) };
+    }
     return {
       ...results,
-      tracks: [...extraTracks, ...results.tracks],
+      tracks: rankSearchTracks([...extraTracks, ...results.tracks], query),
       playlists: [...localPlaylists, ...results.playlists],
     };
   }
