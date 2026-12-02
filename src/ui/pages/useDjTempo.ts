@@ -46,8 +46,12 @@ import {
   type TempoRange,
 } from "./djTempo";
 
-/** Peaks requested per track: enough for a crisp full-width overview at 2x pixel density. */
-export const WAVEFORM_BUCKETS = 1024;
+/**
+ * Peaks requested per track. 16 384 buckets is ~15 ms of audio per bucket on a four-minute song:
+ * enough that a strip zoomed to 64x still draws the real envelope of a transient instead of a
+ * staircase of blocks. The decode dwarfs the cost; the buckets are u8 on the wire.
+ */
+export const WAVEFORM_BUCKETS = 16_384;
 export const BPM_OVERRIDES_KEY = "zuno.dj.bpmOverrides";
 
 export type WaveformStatus = "empty" | "loading" | "ready" | "unavailable";

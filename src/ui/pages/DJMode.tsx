@@ -240,12 +240,19 @@ function DeckWaveform({
    * The Rust engine pushes position over IPC every 250 ms, so sampling its getter per frame
    * steps the playhead at 4 Hz — visibly choppy when fully zoomed in. While playing, estimate
    * the position between pushes instead: whenever the raw value changes, re-derive the playback
-   * rate from the jump and extrapolate from there, clamped to the track. A paused deck keeps the
-   * raw value exactly.
+   * rate and extrapolate from there, clamped to the track. A paused deck keeps the raw value
+   * exactly.
+   *
+   * The rate is fitted over the last second and a half of pushes rather than taken from the
+   * newest jump alone. A jump carries one push interval's worth of the *old* rate when the fader
+   * has just moved, so a single-jump rate makes the strip lurch for a quarter of a second right
+   * after every tempo change — which is exactly when someone is watching it.
    */
   const clockRef = useRef({ value: positionSec, at: 0, rate: 1 });
+  const pushesRef = useRef<{ at: number; value: number }[]>([]);
   useEffect(() => {
     clockRef.current = { value: positionRef.current, at: performance.now(), rate: 1 };
+    pushesRef.current = [];
   }, [durationSec]);
 
   // While zoomed in, the visible window follows the playhead, so the strip has to scroll at
@@ -262,9 +269,21 @@ function DeckWaveform({
       const raw = getPositionSecRef.current?.() ?? positionRef.current;
       const clock = clockRef.current;
       if (raw !== clock.value) {
-        const dt = (now - clock.at) / 1000;
-        // Only re-derive the rate from a meaningful interval — a 250 ms push is, a seek glitch isn't.
-        const rate = dt > 0.05 ? Math.min(8, Math.max(0, (raw - clock.value) / dt)) : clock.rate;
+        const pushes = pushesRef.current;
+        // A position that went *backwards* is a seek, not playback: the old pushes say nothing
+        // about the rate after it, so the fit starts again from here.
+        const seeked = raw < clock.value;
+        if (seeked) pushes.length = 0;
+        pushes.push({ at: now, value: raw });
+        // Keep a little over a second of pushes: enough to fit a rate, short enough that a
+        // deliberate tempo change is picked up quickly.
+        while (pushes.length > 1 && now - pushes[0].at > 1500) pushes.shift();
+        const first = pushes[0];
+        const span = (now - first.at) / 1000;
+        // A single push cannot fit a rate — that is what the old value is for.
+        const rate = pushes.length > 1 && span > 0.05
+          ? Math.min(8, Math.max(0, (raw - first.value) / span))
+          : clock.rate;
         clockRef.current = { value: raw, at: now, rate };
       }
       const c = clockRef.current;
@@ -1696,12 +1715,13 @@ export function DJMode({ session, playerController, onClose }: DJModeProps) {
 
   /*
    * The decoded length out of the analysis is the most truthful duration there is — container
-   * metadata can be missing or off by seconds — so it sits in each deck's fallback chain. Without
-   * it, a deck whose cue never resolved and whose track carries no duration renders a dead
-   * 0:00/0:00 timeline and a blank, disabled waveform strip even once its waveform is ready.
+   * metadata can be missing, or off by seconds when a file's tag was never written properly — so it
+   * comes first in each deck's chain. The tag's duration used to lead, and a file that under-reports
+   * its own length then drew a timeline that ended before the audio did: the song played on past
+   * the end of its own waveform. The tag is the last resort now, not the first answer.
    */
-  const durationA = deckA?.durationSec || waveformA.durationSec || playerController.getDuration();
-  const durationB = deckBDuration || waveformB.durationSec || deckB?.durationSec || 0;
+  const durationA = waveformA.durationSec || playerController.getDuration() || deckA?.durationSec || 0;
+  const durationB = waveformB.durationSec || deckBDuration || deckB?.durationSec || 0;
 
   // The player store intentionally does not emit on every audio sample, so the DJ surface
   // keeps its own lightweight visual clock while the real audio engine remains the source of truth.

@@ -4511,7 +4511,7 @@ async fn native_audio_waveform(
     source: Option<NativeAudioSource>,
     buckets: usize,
 ) -> Result<TrackAnalysis, CommandError> {
-    let buckets = buckets.clamp(8, 4096);
+    let buckets = buckets.clamp(8, 16_384);
     let input = match source {
         Some(NativeAudioSource::Offline { track_id, mime_type }) => {
             WaveformInput::Disk(offline_entry_path(&app, &track_id)?, mime_type)
@@ -4629,7 +4629,7 @@ async fn native_audio_waveform(
 ///   cancels anything out of phase between left and right, so a wide stereo mix could draw as
 ///   a flat line while sounding loud. A waveform overview is about how loud a moment is, and
 ///   the loudest channel answers that without that failure.
-/// * Peaks are first kept in fixed ~20ms chunks and only afterwards resampled to `buckets`
+/// * Peaks are first kept in fixed ~5ms chunks and only afterwards resampled to `buckets`
 ///   using the number of frames actually decoded. The earlier version placed each frame in its
 ///   bucket from an *estimated* length, which meant wrong metadata left the tail of the
 ///   waveform empty or piled it all into the last bar. Chunks cost a few kB even for an hour
@@ -4648,7 +4648,10 @@ where
 {
     let channels = source.channels().get().max(1) as usize;
     let sample_rate = source.sample_rate().get();
-    let frames_per_chunk = ((sample_rate / 50).max(1)) as u64;
+    // 5 ms chunks: fine enough that a zoomed-in strip shows the real envelope of a transient
+    // instead of a staircase of 20 ms blocks. The chunks are transient (one f32 each) and the
+    // decode dwarfs the cost of keeping them.
+    let frames_per_chunk = ((sample_rate / 200).max(1)) as u64;
     let mut onsets = tempo::OnsetBuilder::new(sample_rate);
     let mut keys = keydetect::ChromaBuilder::new(sample_rate);
     let mut chunks: Vec<f32> = Vec::new();
