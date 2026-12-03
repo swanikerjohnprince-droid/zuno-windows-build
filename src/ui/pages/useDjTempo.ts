@@ -68,9 +68,11 @@ export interface DeckAnalysis {
   key: string | null;
   /** 0-1: the winning key profile's correlation; low means "guess, not reading". */
   keyConfidence: number;
+  /** Per bucket: treble share over bass share (0-255), for the waveform's colour coding. */
+  spectral: Uint8Array | null;
 }
 
-const NOTHING_MEASURED = { peaks: null, bpm: null, bpmConfidence: 0, firstBeatSec: 0, durationSec: 0, key: null, keyConfidence: 0 };
+const NOTHING_MEASURED = { peaks: null, bpm: null, bpmConfidence: 0, firstBeatSec: 0, durationSec: 0, key: null, keyConfidence: 0, spectral: null };
 
 /**
  * Waveform and tempo for a deck's track, from the one decode Rust does of it, cached by the
@@ -109,6 +111,7 @@ function useTrackAnalysis(playerController: PlayerControllerActions, track: Trac
               durationSec: analysis.durationSec,
               key: analysis.key,
               keyConfidence: analysis.keyConfidence,
+              spectral: analysis.spectral,
             }
           : { id: track.id, status: "unavailable", ...NOTHING_MEASURED },
       );

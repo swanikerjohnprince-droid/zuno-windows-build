@@ -14,8 +14,11 @@ import {
   formatBpm,
   formatPercent,
   heardBpm,
+  keyNoteLabel,
   keyRelationLabel,
   snapPercent,
+  bucketRangeFor,
+  warmthBand,
 } from "./djTempo";
 import { useDjTempo, type DeckTempoActions, type DeckTempoView, type WaveformStatus } from "./useDjTempo";
 import { Marquee } from "@/components/motion/marquee";
@@ -164,14 +167,217 @@ const ZOOM_BUTTON =
 
 /** Beat grid colour: distinct from the played/unplayed waveform and the amber hot cues. */
 const BEAT_COLOR = "#38bdf8";
+
+/**
+ * Cool to warm, in twelve steps: bass (cool blue) at one end, treble (warm amber) at the other,
+ * with the mids running through violet and pink. Fixed rather than theme-derived — a frequency
+ * reading only reads as a reading if the colours mean the same thing in every theme.
+ */
+const WARMTH_COLORS = [
+  "#0ea5e9",
+  "#06b6d4",
+  "#22d3ee",
+  "#38bdf8",
+  "#818cf8",
+  "#a78bfa",
+  "#c084fc",
+  "#e879f9",
+  "#f472b6",
+  "#fb7185",
+  "#fb923c",
+  "#fbbf24",
+] as const;
 /** Hot-cue marker colour. */
 const CUE_COLOR = "#f59e0b";
+
+/** Everything one frame of the waveform strip needs. */
+interface StripFrame {
+  peaks: Uint8Array | null;
+  /** Per bucket: treble share over bass share (0-255). Null paints the strip in one colour. */
+  spectral: Uint8Array | null;
+  grid: { firstBeatSec: number; bpm: number; durationSec: number } | null;
+  cues: (number | null)[];
+  durationSec: number;
+  /** The visible window, in track seconds. */
+  t0: number;
+  windowDur: number;
+  /** The playhead, in track seconds. */
+  position: number;
+  /** The strip's size in CSS pixels. */
+  width: number;
+  height: number;
+  /** The theme's primary colour, for the playhead's halo. */
+  primary: string;
+}
+
+/**
+ * Scratch space for one frame, reused between frames. A zoomed strip redraws on every animation
+ * frame, so allocating its row buffers each time would churn the heap sixty times a second.
+ */
+interface StripScratch {
+  lefts: Float32Array;
+  widths: Float32Array;
+  bandRows: number[][];
+}
+
+function createStripScratch(): StripScratch {
+  return {
+    lefts: new Float32Array(0),
+    widths: new Float32Array(0),
+    bandRows: WARMTH_COLORS.map(() => []),
+  };
+}
+
+/**
+ * Draws one frame of the waveform strip.
+ *
+ * Everything happens on the canvas here: the peaks, the frequency colouring, the beat grid, the
+ * hot cues and the playhead. It is a plain function rather than React state and effects on
+ * purpose — a zoomed strip redraws on every animation frame, and routing that through React
+ * meant a render, three memos and two array allocations per frame, which is what kept the
+ * zoomed view below frame rate.
+ */
+function drawWaveformStrip(canvas: HTMLCanvasElement, frame: StripFrame, scratch: StripScratch): void {
+  const { peaks, spectral, grid, cues, durationSec, t0, windowDur, position, width, height } = frame;
+  const ratio = window.devicePixelRatio || 1;
+  const pixelWidth = Math.max(1, Math.floor(width * ratio));
+  const pixelHeight = Math.max(1, Math.floor(height * ratio));
+  if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
+  if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  ctx.clearRect(0, 0, pixelWidth, pixelHeight);
+  if (!peaks || peaks.length === 0 || windowDur <= 0 || durationSec <= 0) return;
+
+  const mid = pixelWidth / 2;
+  /*
+   * One pixel row per strip row, each taking the loudest bucket under it, so a transient never
+   * disappears when the strip is shorter than the bucket count. The rows are drawn in one pass
+   * per colour band rather than one per row: a fillStyle change per row would be hundreds of
+   * style changes per frame.
+   */
+  const bands = WARMTH_COLORS.length;
+  if (scratch.lefts.length !== pixelHeight) {
+    scratch.lefts = new Float32Array(pixelHeight);
+    scratch.widths = new Float32Array(pixelHeight);
+  }
+  const { lefts, widths } = scratch;
+  const bandRows = scratch.bandRows;
+  for (const rows of bandRows) rows.length = 0;
+  for (let row = 0; row < pixelHeight; row += 1) {
+    const time = t0 + ((row + 0.5) / pixelHeight) * windowDur;
+    const { from, to } = bucketRangeFor(time, windowDur / pixelHeight, durationSec, peaks.length);
+    let peak = 0;
+    for (let i = from; i < to && i < peaks.length; i += 1) {
+      if (peaks[i] > peak) peak = peaks[i];
+    }
+    // A floor of one pixel keeps silence visible as a thin line, not a gap.
+    const half = Math.max(ratio, (peak / 255) * mid * 0.96);
+    lefts[row] = mid - half;
+    widths[row] = half * 2;
+    let band = 0;
+    if (spectral && spectral.length > 0) {
+      // The warmth of the loudest bucket under the row, which is the moment the row shows.
+      let warmth = 128;
+      let best = -1;
+      for (let i = from; i < to && i < spectral.length; i += 1) {
+        if (peaks[i] > best) {
+          best = peaks[i];
+          warmth = spectral[i];
+        }
+      }
+      band = warmthBand(warmth, bands);
+    }
+    bandRows[band].push(row);
+  }
+
+  const playedRow = Math.max(0, Math.min(pixelHeight, Math.round(((position - t0) / windowDur) * pixelHeight)));
+
+  // Time runs top to bottom, so "played" is the rows above the playhead row.
+  for (let band = 0; band < bands; band += 1) {
+    const rowsOfBand = bandRows[band];
+    if (rowsOfBand.length === 0) continue;
+    ctx.fillStyle = WARMTH_COLORS[band];
+    ctx.beginPath();
+    for (const row of rowsOfBand) {
+      if (row >= playedRow) continue;
+      ctx.rect(lefts[row], row, widths[row], 1);
+    }
+    ctx.fill();
+  }
+  ctx.globalAlpha = 0.55;
+  for (let band = 0; band < bands; band += 1) {
+    const rowsOfBand = bandRows[band];
+    if (rowsOfBand.length === 0) continue;
+    ctx.fillStyle = WARMTH_COLORS[band];
+    ctx.beginPath();
+    for (const row of rowsOfBand) {
+      if (row < playedRow) continue;
+      ctx.rect(lefts[row], row, widths[row], 1);
+    }
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  /*
+   * Beat markers across the strip: a line per beat, heavy every fourth (the bar) — Mixxx's beat
+   * grid. Where beats would be closer than a few pixels only bars are drawn, and where even bars
+   * are that close nothing is — a fence of lines tells a DJ less than a clean waveform does.
+   */
+  if (grid && grid.durationSec > 0) {
+    const spacing = 60 / grid.bpm;
+    if (spacing > 0) {
+      const beatPx = (spacing / windowDur) * pixelHeight;
+      const minGap = 3 * ratio;
+      const stride = beatPx >= minGap ? 1 : 4;
+      if (beatPx * stride >= minGap) {
+        const t1 = t0 + windowDur;
+        const first = Math.ceil((t0 - grid.firstBeatSec) / spacing);
+        const last = Math.floor((t1 - grid.firstBeatSec) / spacing);
+        ctx.fillStyle = BEAT_COLOR;
+        for (let k = first; k <= last; k += 1) {
+          if (k % stride !== 0) continue;
+          const y = ((grid.firstBeatSec + k * spacing - t0) / windowDur) * pixelHeight;
+          ctx.globalAlpha = k % 4 === 0 ? 0.9 : 0.45;
+          ctx.fillRect(0, Math.floor(y), pixelWidth, Math.max(1, Math.round((k % 4 === 0 ? 3 : 1.25) * ratio)));
+        }
+        ctx.globalAlpha = 1;
+      }
+    }
+  }
+
+  // Hot cues: amber triangles on the left edge.
+  const t1 = t0 + windowDur;
+  ctx.fillStyle = CUE_COLOR;
+  for (const cue of cues) {
+    if (cue == null || cue < t0 || cue > t1) continue;
+    const y = ((cue - t0) / windowDur) * pixelHeight;
+    const yy = Math.floor(y);
+    ctx.beginPath();
+    ctx.moveTo(0, yy - 4 * ratio);
+    ctx.lineTo(7 * ratio, yy);
+    ctx.lineTo(0, yy + 4 * ratio);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Playhead: a white core with a primary halo, so it reads over both the played fill and the
+  // unplayed part (a primary line alone disappears into the played fill).
+  const y = Math.max(0, Math.min(pixelHeight - 1, playedRow));
+  ctx.save();
+  ctx.shadowColor = frame.primary;
+  ctx.shadowBlur = 5 * ratio;
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, y, pixelWidth, Math.max(1, Math.round(ratio)));
+  ctx.restore();
+}
 
 /**
  * The deck's waveform as a vertical strip at the far end of the deck — Mixxx's overview waveform
  * stood on its side: time runs top to bottom, peaks are mirrored around a centre line. Every
- * element has its own colour so the coding reads at a glance: the played part is the theme's
- * primary, the unplayed part muted, the beat grid blue (a thin line per beat, a heavier one every
+ * element has its own colour so the coding reads at a glance: the waveform itself is coloured by
+ * frequency — bass in cool blues, treble in warm ambers — the played part at full strength and the
+ * unplayed part dimmed, the beat grid blue (a thin line per beat, a heavier one every
  * fourth beat / bar — Mixxx's beat grid, src/widgets/waveformwidget.cpp), hot cues amber
  * triangles on the edge, and the playhead a glowing white line with a primary halo.
  *
@@ -184,6 +390,7 @@ const CUE_COLOR = "#f59e0b";
  */
 function DeckWaveform({
   peaks,
+  spectral,
   status,
   positionSec,
   getPositionSec,
@@ -197,6 +404,8 @@ function DeckWaveform({
   onSeekFraction,
 }: {
   peaks: Uint8Array | null;
+  /** Per bucket: treble share over bass share (0-255), which colours the strip cool-to-warm. */
+  spectral: Uint8Array | null;
   status: WaveformStatus;
   positionSec: number;
   /** Live clock from the audio engine, sampled per animation frame while zoomed in. */
@@ -236,6 +445,14 @@ function DeckWaveform({
   playingRef.current = playing;
   const durationRef = useRef(durationSec);
   durationRef.current = durationSec;
+  const peaksRef = useRef(peaks);
+  peaksRef.current = peaks;
+  const spectralRef = useRef(spectral);
+  spectralRef.current = spectral;
+  const gridRef = useRef(grid);
+  gridRef.current = grid;
+  const cuesRef = useRef(cues);
+  cuesRef.current = cues;
   /*
    * The Rust engine pushes position over IPC every 250 ms, so sampling its getter per frame
    * steps the playhead at 4 Hz — visibly choppy when fully zoomed in. While playing, estimate
@@ -256,11 +473,35 @@ function DeckWaveform({
   }, [durationSec]);
 
   // While zoomed in, the visible window follows the playhead, so the strip has to scroll at
-  // display frame rate — the parent's 100 ms display clock would step it at 10 Hz. Sample the
-  // engine's live clock on every animation frame instead; at zoom 1 the playhead crosses the
-  // strip slowly enough that the prop-driven 10 Hz update is plenty.
+  // display frame rate — the parent's 100 ms display clock would step it at 10 Hz. The frame is
+  // drawn straight onto the canvas from the animation frame: going through React state meant a
+  // render, three memos and two array allocations per frame, and that is what kept the zoomed
+  // strip below frame rate.
   const zoomed = status === "ready" && !disabled && durationSec > 0 && zoom > MIN_WAVEFORM_ZOOM;
-  const [livePosition, setLivePosition] = useState(positionSec);
+  const scratch = useMemo(() => createStripScratch(), []);
+  const primaryRef = useRef("#ff00ff");
+  useEffect(() => {
+    // `getComputedStyle` can force a synchronous style recalculation, so it is read only when the
+    // theme actually changes — one attribute on <html>.
+    const readPrimary = () => {
+      const styles = getComputedStyle(document.documentElement);
+      primaryRef.current = styles.getPropertyValue("--color-primary").trim() || "#ff00ff";
+    };
+    readPrimary();
+    const observer = new MutationObserver(readPrimary);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    return () => observer.disconnect();
+  }, []);
+
+  /** The window the strip shows for a position: the whole track at zoom 1, otherwise a window of
+   *  duration/zoom around the playhead, clamped to the track. */
+  const windowFor = (position: number, windowDur: number): number => {
+    const duration = durationRef.current;
+    if (windowDur <= 0 || windowDur >= duration) return 0;
+    const maxStart = Math.max(0, duration - windowDur);
+    return Math.min(Math.max(position - windowDur / 2, 0), maxStart);
+  };
+
   useEffect(() => {
     if (!zoomed) return;
     let raf = 0;
@@ -290,24 +531,34 @@ function DeckWaveform({
       const est = playingRef.current
         ? Math.max(0, Math.min(durationRef.current, c.value + ((now - c.at) / 1000) * c.rate))
         : c.value;
-      /*
-       * Commit-gated by pixels, not seconds: the visible window is duration/zoom wide across
-       * size.w px, so px/sec = size.w * zoom / duration — a fixed 0.05 s threshold is
-       * sub-pixel at low zoom but a ~13 px jump at zoom 64 on an 800 px strip over a 200 s
-       * track, which is exactly the choppiness this loop exists to avoid. Committing only
-       * once the playhead has moved one full pixel keeps sub-pixel moves free and never
-       * skips a visible step, at any zoom.
-       */
       const duration = durationRef.current;
-      const pxPerSec = duration > 0 ? (sizeRef.current.w * zoomRef.current) / duration : 0;
-      const minStepSec = pxPerSec > 0 ? 1 / pxPerSec : 0;
-      setLivePosition((previous) => (minStepSec === 0 || Math.abs(est - previous) >= minStepSec ? est : previous));
+      const windowDur = duration > 0 ? duration / Math.max(MIN_WAVEFORM_ZOOM, zoomRef.current) : 0;
+      const canvas = canvasRef.current;
+      if (canvas && windowDur > 0) {
+        drawWaveformStrip(canvas, {
+          peaks: peaksRef.current,
+          spectral: spectralRef.current,
+          grid: gridRef.current,
+          cues: cuesRef.current,
+          durationSec: duration,
+          t0: windowFor(est, windowDur),
+          windowDur,
+          position: est,
+          width: sizeRef.current.w,
+          height: sizeRef.current.h,
+          primary: primaryRef.current,
+        }, scratch);
+      }
       raf = requestAnimationFrame(loop);
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [zoomed]);
-  const displayPosition = zoomed ? livePosition : positionSec;
+  // The DOM only needs the position for the strip's label and its accessibility value; the
+  // canvas is drawn from the animation frame above, so the component itself does not have to
+  // re-render at frame rate.
+  const displayPosition = positionSec;
 
   useEffect(() => {
     const node = wrapRef.current;
@@ -343,155 +594,28 @@ function DeckWaveform({
   const t1 = t0 + windowDur;
 
   /*
-   * One pixel row per strip row; each row takes the loudest bucket under it, so a transient
-   * never disappears when the strip is shorter than the bucket count. Depends on the window, so
-   * a zoomed-in waveform re-scans only when the window actually moves.
+   * The strip is drawn by `drawWaveformStrip` in both states: here for the fitted view, and from
+   * the animation frame while zoomed in. The fitted view only changes when its inputs do, so it
+   * is redrawn on those changes rather than on every clock tick.
    */
-  const rows = useMemo(() => {
-    if (!peaks || peaks.length === 0 || size.w <= 0 || size.h <= 0 || windowDur <= 0 || durationSec <= 0) return null;
-    const ratio = window.devicePixelRatio || 1;
-    const pixelWidth = Math.max(1, Math.floor(size.w * ratio));
-    const pixelHeight = Math.max(1, Math.floor(size.h * ratio));
-    const mid = pixelWidth / 2;
-    const lefts = new Float32Array(pixelHeight);
-    const widths = new Float32Array(pixelHeight);
-    for (let row = 0; row < pixelHeight; row += 1) {
-      const time = t0 + ((row + 0.5) / pixelHeight) * windowDur;
-      const from = Math.floor((time / durationSec) * peaks.length);
-      const to = Math.max(from + 1, Math.ceil(((time + windowDur / pixelHeight) / durationSec) * peaks.length));
-      let peak = 0;
-      for (let i = from; i < to && i < peaks.length; i += 1) {
-        if (peaks[i] > peak) peak = peaks[i];
-      }
-      // A floor of one pixel keeps silence visible as a thin line, not a gap.
-      const half = Math.max(ratio, (peak / 255) * mid * 0.96);
-      lefts[row] = mid - half;
-      widths[row] = half * 2;
-    }
-    return { ratio, pixelWidth, pixelHeight, lefts, widths };
-  }, [peaks, size.w, size.h, t0, windowDur, durationSec]);
-
-  /*
-   * Beat markers across the strip: a line per beat, heavy every fourth (the bar) — Mixxx's beat
-   * grid. Where beats would be closer than a few pixels only bars are drawn, and where even bars
-   * are that close nothing is — a fence of lines tells a DJ less than a clean waveform does.
-   */
-  const markers = useMemo(() => {
-    if (!grid || !rows || grid.durationSec <= 0 || windowDur <= 0) return null;
-    const spacing = 60 / grid.bpm;
-    if (!(spacing > 0)) return null;
-    const beatPx = (spacing / windowDur) * rows.pixelHeight;
-    const minGap = 3 * rows.ratio;
-    const stride = beatPx >= minGap ? 1 : 4;
-    if (beatPx * stride < minGap) return null;
-    const first = Math.ceil((t0 - grid.firstBeatSec) / spacing);
-    const last = Math.floor((t1 - grid.firstBeatSec) / spacing);
-    const lines: { y: number; bar: boolean }[] = [];
-    for (let k = first; k <= last; k += 1) {
-      if (k % stride !== 0) continue;
-      lines.push({
-        y: ((grid.firstBeatSec + k * spacing - t0) / windowDur) * rows.pixelHeight,
-        bar: k % 4 === 0,
-      });
-    }
-    return lines;
-  }, [grid?.firstBeatSec, grid?.bpm, grid?.durationSec, rows, t0, t1, windowDur]);
-
-  /** Hot cues inside the window, as row positions for the amber edge markers. */
-  const cueMarks = useMemo(() => {
-    if (!rows || windowDur <= 0) return null;
-    const marks: number[] = [];
-    for (const cue of cues) {
-      if (cue == null || cue < t0 || cue > t1) continue;
-      marks.push(((cue - t0) / windowDur) * rows.pixelHeight);
-    }
-    return marks;
-  }, [cues, rows, t0, t1, windowDur]);
-
-  // `getComputedStyle` can force a synchronous style recalculation; the colours only change with
-  // the theme, which is one attribute on <html>.
-  const colorsRef = useRef<{ key: string; played: string; unplayed: string } | null>(null);
-
-  const playedRow = rows && windowDur > 0
-    ? Math.max(0, Math.min(rows.pixelHeight, Math.round(((clampedPosition - t0) / windowDur) * rows.pixelHeight)))
-    : 0;
-
   useEffect(() => {
+    if (zoomed) return;
     const canvas = canvasRef.current;
-    if (!canvas || !rows) return;
-    const { ratio, pixelWidth, pixelHeight, lefts, widths } = rows;
-    if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
-    if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    ctx.clearRect(0, 0, pixelWidth, pixelHeight);
-
-    const root = document.documentElement;
-    const themeKey = `${root.getAttribute("data-theme") ?? ""}|${root.getAttribute("style") ?? ""}`;
-    if (!colorsRef.current || colorsRef.current.key !== themeKey) {
-      const styles = getComputedStyle(canvas);
-      colorsRef.current = {
-        key: themeKey,
-        played: styles.getPropertyValue("--color-primary").trim() || "#ff00ff",
-        unplayed: styles.getPropertyValue("--color-muted-foreground").trim() || "#888",
-      };
-    }
-    const { played, unplayed } = colorsRef.current;
-
-    // Time runs top to bottom, so "played" is the rows above the playhead row. Two paths and two
-    // fills rather than one fillRect (and one style change) per row.
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = played;
-    ctx.beginPath();
-    for (let row = 0; row < playedRow; row += 1) ctx.rect(lefts[row], row, widths[row], 1);
-    ctx.fill();
-
-    ctx.globalAlpha = 0.8;
-    ctx.fillStyle = unplayed;
-    ctx.beginPath();
-    for (let row = playedRow; row < pixelHeight; row += 1) ctx.rect(lefts[row], row, widths[row], 1);
-    ctx.fill();
-    ctx.globalAlpha = 1;
-
-    // Beat grid in its own colour: thin line per beat, heavy line per bar.
-    if (markers) {
-      ctx.fillStyle = BEAT_COLOR;
-      for (const marker of markers) {
-        ctx.globalAlpha = marker.bar ? 1 : 0.6;
-        ctx.fillRect(0, Math.floor(marker.y), pixelWidth, Math.max(1, Math.round((marker.bar ? 3 : 1.25) * ratio)));
-      }
-      ctx.globalAlpha = 1;
-    }
-
-    // Hot cues: amber triangles on the left edge.
-    if (cueMarks && cueMarks.length > 0) {
-      ctx.fillStyle = CUE_COLOR;
-      for (const y of cueMarks) {
-        const yy = Math.floor(y);
-        ctx.beginPath();
-        ctx.moveTo(0, yy - 4 * ratio);
-        ctx.lineTo(7 * ratio, yy);
-        ctx.lineTo(0, yy + 4 * ratio);
-        ctx.closePath();
-        ctx.fill();
-      }
-    }
-
-    // Playhead: a white core with a primary halo, so it reads over both the played fill and the
-    // unplayed part (a primary line alone disappears into the played fill).
-    if (windowDur > 0) {
-      const y = Math.max(0, Math.min(pixelHeight - 1, playedRow));
-      ctx.save();
-      ctx.shadowColor = played;
-      ctx.shadowBlur = 5 * ratio;
-      ctx.fillStyle = "#ffffff";
-      ctx.fillRect(0, y, pixelWidth, Math.max(1, Math.round(ratio)));
-      ctx.restore();
-    }
-    // playedRow (not the raw position) is the dependency: redrawing on every clock tick that does
-    // not move the playhead by a whole row would be pure waste.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows, markers, cueMarks, playedRow, windowDur]);
+    if (!canvas) return;
+    drawWaveformStrip(canvas, {
+      peaks,
+      spectral,
+      grid,
+      cues,
+      durationSec,
+      t0,
+      windowDur,
+      position: clampedPosition,
+      width: size.w,
+      height: size.h,
+      primary: primaryRef.current,
+    }, scratch);
+  }, [zoomed, peaks, spectral, grid, cues, durationSec, t0, windowDur, clampedPosition, size.w, size.h]);
 
   const seekFromEvent = (event: React.PointerEvent<HTMLDivElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -647,10 +771,10 @@ function TempoPanel({ side, view, actions }: { side: "A" | "B"; view: DeckTempoV
           </div>
           <div className="mt-1 flex items-center gap-1.5">
             <span className="text-[10px] font-bold tracking-widest text-muted-foreground">KEY</span>
-            <span className="text-xs font-bold tabular-nums">{view.effectiveKey ?? "—"}</span>
+            <span className="text-xs font-bold tabular-nums">{view.effectiveKey ? keyNoteLabel(view.effectiveKey) ?? "—" : "—"}</span>
             {view.key !== null && view.keyShift !== 0 && (
               <span className="text-[10px] tabular-nums text-muted-foreground">
-                {view.key} {view.keyShift > 0 ? "+" : ""}{view.keyShift}
+                {keyNoteLabel(view.key) ?? view.key} {view.keyShift > 0 ? "+" : ""}{view.keyShift}
               </span>
             )}
             {keyUncertain && (
@@ -677,7 +801,7 @@ function TempoPanel({ side, view, actions }: { side: "A" | "B"; view: DeckTempoV
                 {view.keyOptions === null && <option value="">—</option>}
                 {(view.keyOptions ?? []).map((label) => (
                   <option key={label} value={label}>
-                    {label}
+                    {keyNoteLabel(label) ?? label}
                     {label === view.key ? " (orig)" : ""}
                   </option>
                 ))}
@@ -779,6 +903,7 @@ function Deck({
   playing,
   trim,
   peaks,
+  spectral,
   waveformStatus,
   locked,
   onPlay,
@@ -803,6 +928,8 @@ function Deck({
   playing: boolean;
   trim: number;
   peaks: Uint8Array | null;
+  /** Per bucket: treble share over bass share (0-255), which colours the strip cool-to-warm. */
+  spectral: Uint8Array | null;
   waveformStatus: WaveformStatus;
   /** True while a MIX A → B is running: transport is the native crossfade's, not the person's. */
   locked: boolean;
@@ -890,6 +1017,7 @@ function Deck({
         <div className="flex flex-col items-center gap-1.5">
           <DeckWaveform
             peaks={peaks}
+            spectral={spectral}
             status={waveformStatus}
             positionSec={position}
             getPositionSec={getPositionSec}
@@ -2111,6 +2239,7 @@ export function DJMode({ session, playerController, onClose }: DJModeProps) {
             playing={session.status === "playing"}
             trim={trimA}
             peaks={waveformA.peaks}
+            spectral={waveformA.spectral}
             waveformStatus={waveformA.status}
             locked={isMixing}
             onPlay={() => void playA()}
@@ -2139,6 +2268,7 @@ export function DJMode({ session, playerController, onClose }: DJModeProps) {
             playing={deckBPlaying}
             trim={trimB}
             peaks={waveformB.peaks}
+            spectral={waveformB.spectral}
             waveformStatus={waveformB.status}
             locked={isMixing}
             onPlay={() => void playB()}
@@ -2210,7 +2340,7 @@ export function DJMode({ session, playerController, onClose }: DJModeProps) {
                     relation === "clash" ? "bg-red-500/15 text-red-400" : "bg-primary/10 text-primary",
                   )}
                 >
-                  {keyA} → {keyB} · {keyRelationLabel(relation)}
+                  {keyNoteLabel(keyA) ?? keyA} → {keyNoteLabel(keyB) ?? keyB} · {keyRelationLabel(relation)}
                 </div>
               );
             })()}

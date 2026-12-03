@@ -271,6 +271,49 @@ export function shiftCamelot(label: string, shift: number): string | null {
   return camelotFromPc(pc, parsed.major);
 }
 
+/**
+ * The note names a Camelot label stands for, in the spelling musicians use: sharps written as
+ * flats ("D♭" rather than "C♯"), major as the bare note ("C"), minor with an "m" ("Am") — the
+ * shorthand Rekordbox and Traktor use. Null when the label is not a Camelot label.
+ */
+const NOTE_NAMES = ["C", "D♭", "D", "E♭", "E", "F", "G♭", "G", "A♭", "A", "B♭", "B"];
+
+/** The note name of a Camelot label: "8B" is "C", "8A" is "Am". */
+export function keyNoteLabel(label: string): string | null {
+  const parsed = parseCamelot(label);
+  if (!parsed) return null;
+  const name = NOTE_NAMES[parsed.pc];
+  return parsed.major ? name : `${name}m`;
+}
+
+/**
+ * The bucket range a waveform row covers: the strip runs top to bottom, so a row is a slice of
+ * the track's time. Returns the first bucket and one past the last.
+ */
+export function bucketRangeFor(
+  time: number,
+  rowSpan: number,
+  durationSec: number,
+  bucketCount: number,
+): { from: number; to: number } {
+  if (bucketCount <= 0 || durationSec <= 0) return { from: 0, to: 0 };
+  // A row past the end of the track (the last row of a window that overhangs it) still has to
+  // land inside the buckets, or the range would run backwards.
+  const from = Math.min(bucketCount - 1, Math.max(0, Math.floor((time / durationSec) * bucketCount)));
+  const to = Math.min(bucketCount, Math.max(from + 1, Math.ceil(((time + rowSpan) / durationSec) * bucketCount)));
+  return { from, to };
+}
+
+/**
+ * The colour band a moment belongs to, 0 (coolest, all bass) to `bandCount - 1` (warmest, all
+ * treble). The warmth value is the treble share of that moment's energy, 0-255.
+ */
+export function warmthBand(warmth: number, bandCount: number): number {
+  if (bandCount <= 1) return 0;
+  const band = Math.floor((warmth / 255) * bandCount);
+  return Math.min(bandCount - 1, Math.max(0, band));
+}
+
 export type KeyRelation = "same" | "relative" | "fifth" | "clash";
 
 /**

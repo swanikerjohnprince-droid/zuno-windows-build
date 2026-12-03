@@ -4451,6 +4451,10 @@ where
 struct TrackAnalysis {
     /// 0-255 peak per bucket across the whole track.
     peaks: Vec<u8>,
+    /// 0-255 "warmth" per bucket: how much of that moment's energy is treble rather than bass.
+    /// 0 is all bass (cool), 255 all treble (warm), 128 a mix. Painted over the waveform so the
+    /// strip shows the track's texture, not just its loudness.
+    spectral: Vec<u8>,
     /// Measured tempo, or `None` when the track is too short or has no pulse to measure.
     bpm: Option<f64>,
     /// 0-1: how far above chance the tempo fits. Low means "do not trust the number".
@@ -4608,6 +4612,11 @@ async fn native_audio_waveform(
                 .into_iter()
                 .map(|peak| ((peak / loudest).clamp(0.0, 1.0) * 255.0).round() as u8)
                 .collect(),
+            spectral: analysis
+                .spectral
+                .into_iter()
+                .map(|warmth| (warmth.clamp(0.0, 1.0) * 255.0).round() as u8)
+                .collect(),
             bpm: analysis.tempo.map(|tempo| tempo.bpm),
             bpm_confidence: analysis.tempo.map_or(0.0, |tempo| tempo.confidence),
             first_beat_sec: analysis.tempo.map_or(0.0, |tempo| tempo.first_beat_sec),
@@ -4636,6 +4645,8 @@ async fn native_audio_waveform(
 ///   of audio, and remove the estimate (and the duration argument) altogether.
 struct Analysis {
     peaks: Vec<f32>,
+    /// Per bucket: the share of the energy that is treble rather than bass, 0-1.
+    spectral: Vec<f32>,
     frames: u64,
     sample_rate: u32,
     tempo: Option<tempo::Tempo>,
@@ -4656,6 +4667,18 @@ where
     let mut keys = keydetect::ChromaBuilder::new(sample_rate);
     let mut chunks: Vec<f32> = Vec::new();
     let mut chunk_peak = 0f32;
+    // Bass and treble energy per chunk, for the frequency colouring of the waveform.
+    let mut chunk_bass: Vec<f32> = Vec::new();
+    let mut chunk_treble: Vec<f32> = Vec::new();
+    let mut bass_sum = 0f32;
+    let mut treble_sum = 0f32;
+    // One-pole lowpasses, used to split the mix into bass (below ~250 Hz) and treble (above
+    // ~2 kHz). A full filterbank would be exact and far more expensive; two one-poles cost
+    // nothing per sample and are enough to tell a bass-heavy passage from a bright one.
+    let alpha_bass = (2.0 * std::f64::consts::PI * 250.0 / sample_rate.max(1) as f64) as f32;
+    let alpha_treble = (2.0 * std::f64::consts::PI * 2000.0 / sample_rate.max(1) as f64) as f32;
+    let mut bass_state = 0f32;
+    let mut treble_state = 0f32;
     let mut frame_index: u64 = 0;
 
     'frames: loop {
@@ -4677,17 +4700,36 @@ where
         onsets.push(mono);
         keys.push(mono);
         chunk_peak = chunk_peak.max(frame_peak);
+        bass_state += alpha_bass * (mono - bass_state);
+        treble_state += alpha_treble * (mono - treble_state);
+        let bass = bass_state;
+        let treble = mono - treble_state;
+        bass_sum += bass * bass;
+        treble_sum += treble * treble;
         frame_index += 1;
         if frame_index % frames_per_chunk == 0 {
             chunks.push(chunk_peak);
             chunk_peak = 0.0;
+            chunk_bass.push(bass_sum);
+            chunk_treble.push(treble_sum);
+            bass_sum = 0.0;
+            treble_sum = 0.0;
         }
     }
     if frame_index % frames_per_chunk != 0 {
         chunks.push(chunk_peak);
+        chunk_bass.push(bass_sum);
+        chunk_treble.push(treble_sum);
     }
     if chunks.is_empty() {
-        return Analysis { peaks: vec![0f32; buckets], frames: 0, sample_rate, tempo: None, key: None };
+        return Analysis {
+            peaks: vec![0f32; buckets],
+            spectral: vec![0.5; buckets],
+            frames: 0,
+            sample_rate,
+            tempo: None,
+            key: None,
+        };
     }
 
     let total = chunks.len();
@@ -4698,7 +4740,27 @@ where
             chunks[from..to].iter().cloned().fold(0f32, f32::max)
         })
         .collect();
-    Analysis { peaks, frames: frame_index, sample_rate, tempo: onsets.finish(), key: keys.finish() }
+    // Warmth per bucket: the share of the moment's energy that is treble rather than bass. A
+    // silent bucket is left neutral (0.5) rather than being called "all bass".
+    let spectral = (0..buckets)
+        .map(|bucket| {
+            let from = bucket * total / buckets;
+            let to = ((bucket + 1) * total / buckets).max(from + 1).min(total);
+            let mut bass = 0f32;
+            let mut treble = 0f32;
+            for i in from..to {
+                bass += chunk_bass[i];
+                treble += chunk_treble[i];
+            }
+            let total_energy = bass + treble;
+            if total_energy > 1e-9 {
+                treble / total_energy
+            } else {
+                0.5
+            }
+        })
+        .collect();
+    Analysis { peaks, spectral, frames: frame_index, sample_rate, tempo: onsets.finish(), key: keys.finish() }
 }
 
 /// The ten band gains and the preamp, in dB. Applies to whatever is playing, immediately.

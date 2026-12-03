@@ -12,6 +12,7 @@ import {
   KEYLOCK_STORAGE_KEY,
   KEY_SHIFT_STORAGE_KEY,
   beatTimes,
+  bucketRangeFor,
   camelotFromPc,
   camelotWheelFrom,
   clampKeyShift,
@@ -21,6 +22,7 @@ import {
   formatPercent,
   halveBpm,
   heardBpm,
+  keyNoteLabel,
   keyRelation,
   keyShiftBetween,
   keyShiftOf,
@@ -37,6 +39,7 @@ import {
   snapPercent,
   syncPercent,
   tempoRatio,
+  warmthBand,
 } from "./djTempo";
 
 function check(condition: boolean, message: string): void {
@@ -222,5 +225,37 @@ check(wheelTarget !== undefined && shiftCamelot("8B", keyShiftBetween("8B", whee
 
 check(snapPercent(0) === 0 && snapPercent(0.3) === 0 && snapPercent(-0.49) === 0, "the fader snaps to zero within half a percent");
 check(snapPercent(0.5) === 0.5 && snapPercent(-8) === -8 && snapPercent(3.2) === 3.2, "anything beyond the snap band keeps its value");
+
+check(keyNoteLabel("8B") === "C", "C major is shown as C");
+check(keyNoteLabel("8A") === "Am", "A minor is shown as Am");
+check(keyNoteLabel("3B") === "D♭", "D♭ major is written as a flat");
+check(keyNoteLabel("5A") === "Cm", "C minor is shown as Cm");
+check(keyNoteLabel("nope") === null, "a malformed label has no note name");
+check(
+  ["1B", "2B", "3B", "4B", "5B", "6B", "7B", "8B", "9B", "10B", "11B", "12B"].every(
+    (label, index) => keyNoteLabel(label) === ["B", "G♭", "D♭", "A♭", "E♭", "B♭", "F", "C", "G", "D", "A", "E"][index],
+  ),
+  "every major reads as its note name",
+);
+check(
+  ["1A", "2A", "3A", "4A", "5A", "6A", "7A", "8A", "9A", "10A", "11A", "12A"].every(
+    (label, index) => keyNoteLabel(label) === ["A♭m", "E♭m", "B♭m", "Fm", "Cm", "Gm", "Dm", "Am", "Em", "Bm", "G♭m", "D♭m"][index],
+  ),
+  "every minor reads as its note name with an m",
+);
+
+check(bucketRangeFor(0, 0.01, 100, 1000).from === 0, "the first row starts at the first bucket");
+check(bucketRangeFor(50, 0.01, 100, 1000).from === 500, "the middle of the track is the middle of the buckets");
+check(bucketRangeFor(99.99, 0.01, 100, 1000).to <= 1000, "the last row never reads past the last bucket");
+check(bucketRangeFor(0, 0.01, 100, 1000).to > bucketRangeFor(0, 0.01, 100, 1000).from, "a row always covers at least one bucket");
+check(bucketRangeFor(5, 1, 0, 1000).to === 0, "a track with no length covers nothing");
+const past = bucketRangeFor(120, 0.01, 100, 1000);
+check(past.to >= past.from && past.to <= 1000, "a row past the end of the track still lands inside the buckets");
+
+check(warmthBand(0, 12) === 0, "all bass is the coolest band");
+check(warmthBand(255, 12) === 11, "all treble is the warmest band");
+check(warmthBand(128, 12) === 6, "half treble lands in the middle of the ramp");
+check(warmthBand(-10, 12) === 0 && warmthBand(999, 12) === 11, "a warmth outside the scale stays in range");
+check(warmthBand(128, 1) === 0, "a single band has nowhere to go");
 
 console.log("djTempo checks passed");

@@ -146,6 +146,8 @@ export async function stop(): Promise<void> {
 export interface TrackAnalysis {
   /** `buckets` peaks across the whole track, each 0-255. */
   peaks: Uint8Array;
+  /** `buckets` warmth values across the whole track, each 0-255: treble share over bass share. */
+  spectral: Uint8Array;
   /** Measured tempo, or null when the track is too short or has no pulse to measure. */
   bpm: number | null;
   /** 0-1. Rhythm scored 0.6-0.8 in testing, noise 0.06: below ~0.5, do not trust `bpm`. */
@@ -163,6 +165,8 @@ export interface TrackAnalysis {
 
 interface TrackAnalysisPayload {
   peaks: number[];
+  /** Per bucket: how much of that moment is treble rather than bass (0-255). */
+  spectral: number[];
   bpm: number | null;
   bpmConfidence: number;
   firstBeatSec: number;
@@ -186,7 +190,11 @@ export function analyseTrack(
   buckets: number,
 ): Promise<TrackAnalysis> {
   return invoke<TrackAnalysisPayload>("native_audio_waveform", { trackId, source, buckets }).then(
-    (payload) => ({ ...payload, peaks: Uint8Array.from(payload.peaks) }),
+    (payload) => ({
+      ...payload,
+      peaks: Uint8Array.from(payload.peaks),
+      spectral: Uint8Array.from(payload.spectral ?? []),
+    }),
   );
 }
 
