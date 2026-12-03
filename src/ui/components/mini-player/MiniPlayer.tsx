@@ -32,6 +32,8 @@ interface PlayerSync {
   artworkUrl: string | null;
   title: string | null;
   artist: string | null;
+  /** How far the current download has got, or null when nothing is downloading. */
+  downloadPercent?: number | null;
 }
 
 interface TimeSync {
@@ -102,6 +104,7 @@ export default function MiniPlayer() {
     artworkUrl: null,
     title: null,
     artist: null,
+    downloadPercent: null,
   });
   const [expanded, setExpanded] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
@@ -1036,7 +1039,11 @@ export default function MiniPlayer() {
                 </Marquee>
               )}
             </div>
-            {playerState.artist ? (
+            {playerState.downloadPercent !== null && playerState.downloadPercent !== undefined ? (
+              <p className="truncate text-[10px] leading-tight text-white/55" aria-live="polite">
+                Downloading… {playerState.downloadPercent}%
+              </p>
+            ) : playerState.artist ? (
               <p className="truncate text-[10px] leading-tight text-white/55">
                 {playerState.artist}
               </p>

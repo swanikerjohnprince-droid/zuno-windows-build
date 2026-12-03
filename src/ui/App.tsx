@@ -59,6 +59,7 @@ import { QueuePanel } from "./components/player/QueuePanel";
 import { importDropDataTransfer } from "./dropImport";
 import { useQueuePanelCollapsed } from "./settings/queuePanel";
 import { useNativeWindowControls } from "./settings/windowControls";
+import { IS_WEB_BUILD } from "@/internal/buildTarget";
 
 /** Wide enough for a 44px cover plus breathing room, matching the sidebar rail's feel. */
 const COLLAPSED_QUEUE_WIDTH = 62;
@@ -82,6 +83,7 @@ import { playerUIStore, usePlayerUISelector } from "./stores/playerUIStore";
 import { AppLoadingScreen } from "./components/AppLoadingScreen";
 import { AuthOverlay } from "./components/AuthOverlay";
 import { UpdateToast } from "./components/UpdateToast";
+import { ErrorToast } from "./components/ErrorToast";
 import { ReleaseNoteDialog } from "./components/ReleaseNoteDialog";
 import { NewTabPicker, type NewTabKind } from "./components/NewTabPicker";
 import { markReleaseNoteSeen, resolveReleaseNoteVersion } from "../internal/releaseNote";
@@ -566,6 +568,17 @@ export default function App() {
   const miniPlayerRestoreSuppressUntilRef = useRef(0);
   const mainWindowDragSuppressUntilRef = useRef(0);
   const lastErrorAlertRef = useRef<string | null>(null);
+  /*
+   * The failure the browser build tells the user about.
+   *
+   * The desktop build raises a modal `window.alert`; a browser cannot, because the dialog
+   * stops the whole renderer — every timer, every animation, every request — until it is
+   * dismissed. So the web build keeps the message here and shows it as a toast.
+   */
+  const [webErrorNotice, setWebErrorNotice] = useState<{
+    title: string;
+    detail: string;
+  } | null>(null);
   const sessionStateRef = useRef({ tabs, activeTabId, nextTabId });
   const sessionPersistenceDisabledRef = useRef(false);
   const sleepRecoveryLastTickRef = useRef(Date.now());
@@ -830,6 +843,13 @@ export default function App() {
     const message = `YouTube Music sign-in or library sync failed:\n\n${libraryState.error}`;
     if (lastErrorAlertRef.current === message) return;
     lastErrorAlertRef.current = message;
+    if (IS_WEB_BUILD) {
+      setWebErrorNotice({
+        title: "YouTube Music sign-in or library sync failed",
+        detail: libraryState.error,
+      });
+      return;
+    }
     window.alert(message);
   }, [libraryState.error, libraryState.status]);
 
@@ -838,6 +858,10 @@ export default function App() {
     const message = `Playback failed:\n\n${playerState.error}`;
     if (lastErrorAlertRef.current === message) return;
     lastErrorAlertRef.current = message;
+    if (IS_WEB_BUILD) {
+      setWebErrorNotice({ title: "Playback failed", detail: playerState.error });
+      return;
+    }
     window.alert(message);
   }, [playerState.error, playerState.status]);
 
@@ -2126,23 +2150,32 @@ useEffect(() => {
   let lastTrackId: string | null = null;
   let lastStatus: string | null = null;
   let lastArtworkUrl: string | null = null;
+  let lastDownloadPercent: number | null = null;
 
   const syncPlayerState = () => {
     const state = tabManager.getActiveState();
     const trackId = state.currentTrack?.id ?? null;
     const status = state.status;
     const artworkUrl = state.currentTrack?.artworkUrl ?? null;
+    const downloadPercent = state.downloadPercent ?? null;
 
-    if (trackId === lastTrackId && status === lastStatus && artworkUrl === lastArtworkUrl) return;
+    if (
+      trackId === lastTrackId
+      && status === lastStatus
+      && artworkUrl === lastArtworkUrl
+      && downloadPercent === lastDownloadPercent
+    ) return;
     lastTrackId = trackId;
     lastStatus = status;
     lastArtworkUrl = artworkUrl;
+    lastDownloadPercent = downloadPercent;
 
     void emit("player-state-sync", {
       status,
       artworkUrl,
       title: state.currentTrack?.title ?? null,
       artist: state.currentTrack?.artist ?? null,
+      downloadPercent,
     });
   };
 
@@ -2547,6 +2580,13 @@ useEffect(() => {
         <UpdateToast
           update={availableUpdate}
           onDismiss={dismissAvailableUpdate}
+        />
+      )}
+      {webErrorNotice && (
+        <ErrorToast
+          title={webErrorNotice.title}
+          detail={webErrorNotice.detail}
+          onDismiss={() => setWebErrorNotice(null)}
         />
       )}
 

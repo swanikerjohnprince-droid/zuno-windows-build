@@ -1,5 +1,6 @@
 import type { DataSource, StreamData } from "../datasource/DataSource";
 import type { Lyrics, Track } from "../datasource/types";
+import { listen } from "@tauri-apps/api/event";
 import { logInternalDebug, logInternalError, logInternalInfo, logInternalWarn } from "../internal/logging";
 import { isPrematureEnd } from "./prematureEnd";
 import { AudioEngine, isEmbedRestrictedPlaybackError } from "./AudioEngine";
@@ -68,6 +69,16 @@ export interface PlayerState {
   shuffleEnabled: boolean;
   volume: number;
   muted: boolean;
+  /**
+   * How far the current download has got, as a percentage, or null when nothing is being
+   * downloaded.
+   *
+   * Only the browser build ever fills this in: the desktop build plays from the file
+   * system and has no download to report. It is here because a track from the label can
+   * take a minute to arrive, and a spinner with no number behind it is indistinguishable
+   * from a spinner that will never stop.
+   */
+  downloadPercent: number | null;
 }
 
 export interface PlayerSession {
@@ -226,6 +237,10 @@ export class PlayerController {
   private scrobbleTimerId: number | null = null;
   private playbackSettingsTimerId: ReturnType<typeof setTimeout> | null = null;
   private transitioning = false;
+  /** Set once the controller is disposed, so a late subscription can be undone. */
+  private disposed = false;
+  /** The unsubscribe function for the download-progress feed, once it has arrived. */
+  private unlistenDownloadProgress: (() => void) | null = null;
 
   private state: PlayerState = {
     status: "idle",
@@ -236,6 +251,7 @@ export class PlayerController {
     shuffleEnabled: false,
     volume: 1,
     muted: false,
+    downloadPercent: null,
   };
 
   constructor(private readonly dataSource: DataSource) {
@@ -243,6 +259,40 @@ export class PlayerController {
     this.audioEngine.setOnEnded(() => {
       void this.handleTrackEnded();
     });
+    this.subscribeToDownloadProgress();
+  }
+
+  /**
+   * Watches the download-progress feed.
+   *
+   * Only the browser build ever emits it — the desktop build plays from the file system and
+   * has no download to report — so on the desktop this is a subscription to an event that
+   * never arrives, which costs nothing.
+   */
+  private subscribeToDownloadProgress(): void {
+    void listen<{ trackId: string; percent: number }>("audio-download-progress", (event) => {
+      this.onDownloadProgress(event.payload);
+    })
+      .then((unlisten) => {
+        // The controller may have been disposed while the subscription was being set up.
+        if (this.disposed) {
+          unlisten();
+          return;
+        }
+        this.unlistenDownloadProgress = unlisten;
+      })
+      .catch(() => {
+        // A build with no event bus simply has no progress to show.
+      });
+  }
+
+  /** Records how far the current download has got. */
+  private onDownloadProgress(payload: { trackId: string; percent: number }): void {
+    const trackId = this.state.currentTrack?.id;
+    if (!trackId || payload.trackId !== trackId) return;
+    const percent = Math.min(100, Math.max(0, Math.round(payload.percent ?? 0)));
+    if (this.state.downloadPercent === percent) return;
+    this.setState({ downloadPercent: percent });
   }
 
   subscribe(listener: Listener): () => void {
@@ -328,6 +378,7 @@ export class PlayerController {
       shuffleEnabled: this.shuffleEnabled,
       volume: this.audioEngine.getVolume(),
       muted: this.audioEngine.isMuted(),
+      downloadPercent: null,
     };
     this.emit();
     if (session.currentTrack) {
@@ -1534,7 +1585,14 @@ export class PlayerController {
       hasError: Boolean(partial.error),
       trackId: partial.currentTrack?.id ?? this.state.currentTrack?.id ?? null,
     });
-    this.state = { ...this.state, ...partial };
+    const next = { ...this.state, ...partial };
+    /*
+     * The percentage belongs to the download that is running. It goes when the status moves
+     * at all — a new track starts with none, and a song that has started has none left — and
+     * a stale number next to a playing song is worse than no number at all.
+     */
+    if (partial.status && partial.status !== this.state.status) next.downloadPercent = null;
+    this.state = next;
     this.syncTransitionTicker();
     this.syncScrobbleTicker();
     this.emit();
@@ -2182,6 +2240,13 @@ export class PlayerController {
   }
 
   dispose(): void {
+    this.disposed = true;
+    try {
+      this.unlistenDownloadProgress?.();
+    } catch {
+      // A bus that has already gone is not a reason to skip the rest of the teardown.
+    }
+    this.unlistenDownloadProgress = null;
     this.flushPlaybackSettings();
     this.isTabActive = false;
     this.syncTransitionTicker();

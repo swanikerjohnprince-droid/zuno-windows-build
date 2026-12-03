@@ -4,6 +4,7 @@ import {
   readLocalJsonSetting,
   writeLocalJsonSetting,
 } from "../../internal/durableLocalSetting";
+import { IS_WEB_BUILD } from "@/internal/buildTarget";
 
 /**
  * Which pipeline actually makes sound.
@@ -35,6 +36,20 @@ const STORAGE_KEY = "audio-engine-mode";
 /** Exported so `AudioEngine` can free its decks the moment the mode stops being `iframe`. */
 export const AUDIO_ENGINE_MODE_CHANGE_EVENT = "audio-engine-mode-change";
 const CHANGE_EVENT = AUDIO_ENGINE_MODE_CHANGE_EVENT;
+
+/**
+ * The default pipeline.
+ *
+ * `rust` needs the Rust process on the desktop: symphonia to decode, cpal to reach the
+ * sound card. The browser build replaces that engine with the Web Audio one — the same
+ * two decks, the same crossfade, the same tempo and key controls — so the default is the
+ * same there.
+ *
+ * It also has to be: the label's tracks are not YouTube videos, so the IFrame player
+ * cannot play them at all, and the IFrame player has no second deck, which is what the
+ * DJ mode is made of. `iframe` stays selectable for anyone who would rather have
+ * Google's own player for the YouTube tracks.
+ */
 const DEFAULT_MODE: AudioEngineMode = "rust";
 
 export const AUDIO_ENGINE_MODES: ReadonlyArray<{
@@ -44,8 +59,10 @@ export const AUDIO_ENGINE_MODES: ReadonlyArray<{
 }> = [
   {
     value: "rust",
-    label: "Rust audio",
-    hint: "Decoded in the app. Lowest memory, gapless and crossfade, falls back if a track is refused.",
+    label: IS_WEB_BUILD ? "Web Audio" : "Rust audio",
+    hint: IS_WEB_BUILD
+      ? "Decoded in the browser. Two decks, gapless and crossfade, falls back if a track is refused."
+      : "Decoded in the app. Lowest memory, gapless and crossfade, falls back if a track is refused.",
   },
   {
     value: "iframe",
@@ -54,8 +71,10 @@ export const AUDIO_ENGINE_MODES: ReadonlyArray<{
   },
   {
     value: "native",
-    label: "Native audio",
-    hint: "Plays through the webview. Keeps a second copy of each track in memory, no gapless.",
+    label: IS_WEB_BUILD ? "Audio element" : "Native audio",
+    hint: IS_WEB_BUILD
+      ? "Plays from an <audio> element. Keeps a second copy of each track in memory, no gapless."
+      : "Plays through the webview. Keeps a second copy of each track in memory, no gapless.",
   },
 ];
 

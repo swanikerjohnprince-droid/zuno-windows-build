@@ -10,7 +10,13 @@ import { ArtistLinks } from "../ArtistLinks";
 import { useTrackContextMenu } from "../TrackContextMenu";
 
 export function TrackInfo() {
-  const state = usePlayerSelector((player) => ({ currentTrack: player.currentTrack }), shallowEqual);
+  const state = usePlayerSelector(
+    (player) => ({
+      currentTrack: player.currentTrack,
+      downloadPercent: player.downloadPercent,
+    }),
+    shallowEqual,
+  );
   const libraryState = useLibrarySelector(
     (library) => ({
       status: library.status,
@@ -93,7 +99,16 @@ export function TrackInfo() {
           )}
         </div>
         <div className="truncate text-xs text-muted-foreground">
-          <ArtistLinks artists={currentTrack.artists} fallback={currentTrack.artist} />
+          {state.downloadPercent === null ? (
+            <ArtistLinks artists={currentTrack.artists} fallback={currentTrack.artist} />
+          ) : (
+            /*
+             * The download is the news while it is happening. A track from the label can take
+             * a minute to arrive, and a spinner with no number behind it is
+             * indistinguishable from a spinner that will never stop.
+             */
+            <span aria-live="polite">Downloading… {state.downloadPercent}%</span>
+          )}
         </div>
       </div>
 

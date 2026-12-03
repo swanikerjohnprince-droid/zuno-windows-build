@@ -27,6 +27,7 @@ const EMPTY_PLAYER_STATE: PlayerState = {
   shuffleEnabled: false,
   volume: 1,
   muted: false,
+  downloadPercent: null,
 };
 
 export class TabManager {
