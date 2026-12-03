@@ -8,8 +8,9 @@
  *    gives you, and it needs no configuration at all.
  *
  *  - **Two origins.** The frontend is hosted somewhere free — Cloudflare Pages, GitHub
- *    Pages, any static host — and the companion server stays on the machine the music
- *    plays on, because the signed googlevideo URLs are bound to the IP that fetched them.
+ *    Pages, any static host — and the companion server runs elsewhere: on the machine
+ *    that plays the music, or on a small host of its own. The server downloads the audio
+ *    and serves the bytes back, so it does not have to share an IP with the browser.
  *    The page then has to be told where the server is.
  *
  * In the second shape the page finds the server by trying the loopback address, and

@@ -38,8 +38,10 @@ Three things in the app cannot happen in a browser:
 
 2. **The audio URLs are bound to the machine that fetched them.** A signed
    `googlevideo` URL carries an `ip=` parameter, and the signature covers it. Fetching
-   the URL from one machine and playing the bytes on another gets a 403. So the machine
-   that downloads the audio has to be the machine that plays it.
+   the URL from one machine and playing the bytes on another gets a 403. So the server
+   downloads the bytes and serves them back itself, and the machine that *fetches* the
+   audio does not have to be the machine that *plays* it — the server has to be the one
+   that does both.
 
 3. **Discord's presence and Last.fm's scrobbling.** Discord wants a local socket; Last.fm
    wants a signed request.
@@ -49,14 +51,14 @@ caching in IndexedDB, and reading local files through the File System Access API
 
 ### What it costs
 
-Nothing, if the server runs on the machine that plays the music — which is where it has
-to run anyway, because of the IP binding.
+Nothing, if the server runs on the machine that plays the music — which is where it is
+happiest, because the IP binding then needs no thought at all.
 
 The frontend is a static bundle, so it can live on any free static host. If you would
 rather not run the server at all, put the frontend and the server on the same free
 host — but then the audio is fetched from that host's IP, and the URLs are signed for
-*your* IP, so the audio will not play. **The server has to be on the machine that plays
-the music.**
+*your* IP, so the audio will not play. **The server has to be the one that fetches the
+audio**, and the simplest way to guarantee that is to run it where the music plays.
 
 ---
 
@@ -161,7 +163,9 @@ Then point any static host at `dist/`.
 
 ### Cloudflare Pages
 
-Free, unlimited, and the shortest path:
+Free, unlimited bandwidth, and the shortest path. The free plan gives you 500 builds a
+month, 20,000 files a site, and a 25 MiB ceiling on any one asset — the bundle is well
+inside all three, and static asset requests are not metered.
 
 1. Push the repository to GitHub or GitLab.
 2. In Cloudflare, **Workers & Pages → Create → Pages → Connect to Git**.
@@ -169,9 +173,14 @@ Free, unlimited, and the shortest path:
 4. Build output directory: `dist`
 5. Node version: 20 or newer (set it under **Settings → Builds → Environment variables**)
 
+You get a `*.pages.dev` address with a certificate already on it, which is what the
+service worker needs — it only runs on a secure origin.
+
 ### GitHub Pages
 
-Free for public repositories.
+Free for public repositories, with a soft cap of 100 GB of traffic a month and a 1 GB
+ceiling on the published site. A deploy that takes longer than ten minutes is killed,
+which is not a risk here — the build takes about twenty seconds.
 
 1. Push the repository to GitHub.
 2. **Settings → Pages → Source: GitHub Actions**.
@@ -225,6 +234,11 @@ cp dist/index.html dist/404.html
 Netlify, Vercel (static), GitLab Pages and Render's static sites all work the same way:
 build command `npm run web:build`, output directory `dist`, and a rewrite rule that
 sends every path to `/index.html`.
+
+Netlify's free tier is the weakest of the bunch: it is credit-based now, 300 credits a
+month, and bandwidth costs 20 credits a gigabyte — so about 15 GB a month before the
+site stops being free. For a bundle of a few hundred kilobytes that is plenty, but it
+is a metered plan where Cloudflare's is not.
 
 ---
 
@@ -306,6 +320,36 @@ page has to be told where it is. A container also breaks the IP binding: the aud
 downloaded from the container's IP and signed for it, which is fine as long as the
 browser plays the bytes the container sent — and it does, because the container sends
 the bytes.
+
+### On a free cloud host
+
+Because the server downloads the audio and serves the bytes back itself, it does not
+have to be on the same machine as the browser. It can live on a free cloud host, with
+`ZUNO_HOST=0.0.0.0`, a persistent volume mounted over `.zuno-data/`, and the frontend
+pointed at it with `?server=https://your-host`.
+
+Free tiers that will run it: Render's Hobby plan (a free web service, 512 MB of RAM
+and 5 GB of traffic a month), Koyeb's free web service, and Oracle Cloud's Always Free
+tier, which is a small VM with a lot of traffic and a disk that persists.
+
+What it costs you, and it is not nothing:
+
+- **The music goes through the host.** Every track is downloaded there and sent on, so
+  the host's traffic quota is the limit. Render's 5 GB is roughly an hour of music.
+- **The offline store is the host's disk.** A free tier usually wipes that on every
+  deploy and every restart, so downloaded tracks vanish. It needs a volume that
+  survives, which usually means the paid tier.
+- **Sign-in wants a visible browser.** The server opens a real Chrome window and waits
+  five minutes for someone to sign in. There is nobody to click it on a cloud host.
+- **Discord's presence wants the Discord client.** It talks to a local socket, so it
+  only works when the server is on the same machine as Discord.
+- **A datacentre IP is more likely to draw YouTube's bot checks** than a home
+  connection.
+
+So the local server is still the better answer for a personal DJ app: it costs nothing,
+it has no quota, the offline store survives a restart, and both sign-in and Discord
+work. The cloud host is for the case where you want the server running somewhere other
+than the machine you are sitting at.
 
 ---
 

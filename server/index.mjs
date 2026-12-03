@@ -8,10 +8,13 @@
  * POST to music.youtube.com/youtubei/* fails the CORS preflight (403), so every request has
  * to come from a server that can set Cookie/Origin/Authorization headers.
  *
- * Why it runs on *your* machine: signed googlevideo URLs embed an `ip=` parameter that is
- * covered by the signature, and YouTube validates it. A URL minted by a proxy can only be
- * fetched by that same proxy's egress IP. Serving from the same machine as the browser keeps
- * both on one IP, so streaming and offline downloads work.
+ * Why it is the one that fetches the audio: signed googlevideo URLs embed an `ip=` parameter
+ * that is covered by the signature, and YouTube validates it. A URL minted by a proxy can
+ * only be fetched by that same proxy's egress IP. So the server downloads the bytes and
+ * serves them back to the browser itself, and the browser never asks googlevideo for
+ * anything. That also means the server does not have to share an IP with the browser — it
+ * can sit on a host of its own — though it is usually cheaper and simpler to keep it on the
+ * machine that plays the music.
  *
  * Zero dependencies on purpose: `node server/index.mjs` and it runs.
  */
