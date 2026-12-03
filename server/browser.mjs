@@ -1,0 +1,148 @@
+/**
+ * Closing a browser, and cleaning up after it.
+ *
+ * A browser is not one process. It is a parent and a few dozen renderers, utility
+ * processes and extensions, and killing only the parent leaves the rest running — which
+ * is how a sign-in ends up leaving a whole browser behind, using hundreds of megabytes
+ * for a window that was closed minutes ago.
+ *
+ * It also leaves its profile behind: a browser's user data directory is around eighty
+ * megabytes, and on Windows a file that is still open cannot be deleted, so the removal
+ * has to wait for the processes that are holding them.
+ */
+
+import { spawnSync } from "node:child_process";
+import { existsSync, rmSync } from "node:fs";
+import { basename } from "node:path";
+
+/** Whether a process is still running. */
+function isAlive(pid) {
+  try {
+    // A signal of zero asks whether the process exists without touching it.
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Waits for a process to go away.
+ *
+ * The kill command returns when it has *asked* the tree to die, not when the last of it
+ * has. The profile cannot be deleted until the last holder has let go of its files.
+ */
+export async function waitForExit(pid, timeoutMs = 10_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (!isAlive(pid)) return true;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return !isAlive(pid);
+}
+
+/**
+ * Kills a browser and everything it started.
+ *
+ * On Windows the process tree is killed with `taskkill`, which is the only thing that
+ * reliably reaches the children. Elsewhere the process group is signalled, which is what
+ * `detached: true` set up in the first place.
+ *
+ * The kill is repeated: Chrome starts a crash handler as it goes down, and a single pass
+ * can miss one that was spawned a moment before the tree was taken apart.
+ *
+ * This waits for the kill to finish. The profile cannot be deleted while the browser is
+ * still holding files in it, and the deletion is what happens next.
+ */
+export async function closeBrowserTree(pid, attempts = 3) {
+  if (!pid) return;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    if (process.platform === "win32") {
+      try {
+        spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore" });
+      } catch {
+        // Best effort.
+      }
+    } else {
+      try {
+        // The negative pid is the whole process group.
+        process.kill(-pid, "SIGTERM");
+      } catch {
+        try {
+          process.kill(pid, "SIGTERM");
+        } catch {
+          // Best effort.
+        }
+      }
+    }
+    await new Promise((r) => setTimeout(r, 400));
+  }
+  // The parent may be gone while its children are not, so wait for it explicitly.
+  await waitForExit(pid);
+}
+
+/**
+ * Kills whatever is still holding a directory.
+ *
+ * `taskkill /T` walks the tree as it is at that moment, and a browser on its way out can
+ * start a utility process after the walk has passed it — a crash handler, most often,
+ * which lives in the profile directory and keeps a file open there. The command line is
+ * the reliable way to find what is left, and the profile's own name is on it.
+ *
+ * The name is matched rather than the path because Windows hands the same directory to
+ * the browser under its short form, and the long path would not match.
+ */
+async function killProcessesUsingProfile(dir) {
+  if (process.platform !== "win32") return;
+  const name = basename(dir);
+  /*
+   * The needle is on this command's own command line, so the script has to skip itself:
+   * killing the process that is doing the killing takes the whole pipeline down with it,
+   * and everything after the first match goes unprocessed.
+   */
+  const script = [
+    "$needle = $args[0]",
+    "Get-CimInstance Win32_Process",
+    "  | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine.Contains($needle) }",
+    "  | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
+  ].join("\n");
+  try {
+    spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script, name], {
+      stdio: "ignore",
+      timeout: 30_000,
+    });
+  } catch {
+    // Best effort.
+  }
+}
+
+/**
+ * Deletes a directory, trying again for a while.
+ *
+ * The browser that used it may still be letting go of its files, and on Windows a file
+ * that is still open cannot be deleted. Each attempt has to be separated by a wait: the
+ * handles are released by the browser as it shuts down, and retrying in a tight loop
+ * just fails the same way several times in a row.
+ */
+export async function removeDirectoryEventually(dir, attempts = 12, waitMs = 400) {
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+      if (!existsSync(dir)) return true;
+    } catch {
+      // Still held; try again.
+    }
+    /*
+     * After the first try, look for whatever is still holding it rather than waiting for
+     * a process that has already gone and will not let go on its own.
+     *
+     * The search is repeated rather than done once: a browser on its way down can start a
+     * replacement process — a GPU process after a crash, most often — and one sweep that
+     * happened a moment before it was spawned would miss it entirely.
+     */
+    if (attempt >= 1) await killProcessesUsingProfile(dir);
+    await new Promise((r) => setTimeout(r, waitMs));
+  }
+  console.warn(`[zuno] could not remove ${dir} — something is still holding it`);
+  return false;
+}

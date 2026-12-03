@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>decode test</title>
+  </head>
+  <body>
+    <pre id="out"></pre>
+    <script>
+      /*
+       * Decodes each file the page was given and writes down what happened.
+       *
+       * The result is written after every step, so a file that hangs the decoder shows
+       * up as "decoding" rather than as nothing at all.
+       */
+      const names = new URLSearchParams(location.search).getAll("f");
+      const results = [];
+      const show = () => {
+        document.getElementById("out").textContent = JSON.stringify(results, null, 2);
+      };
+
+      (async () => {
+        for (const name of names) {
+          results.push({ name, stage: "fetching" });
+          show();
+
+          const response = await fetch("/" + name);
+          const bytes = await response.arrayBuffer();
+          results[results.length - 1] = { name, stage: "decoding", bytes: bytes.byteLength };
+          show();
+
+          const context = new OfflineAudioContext(2, 1, 48000);
+          try {
+            const buffer = await context.decodeAudioData(bytes);
+            results[results.length - 1] = {
+              name,
+              ok: true,
+              seconds: buffer.duration,
+              channels: buffer.numberOfChannels,
+              rate: buffer.sampleRate,
+            };
+          } catch (error) {
+            results[results.length - 1] = {
+              name,
+              ok: false,
+              error: String(error && error.message ? error.message : error),
+            };
+          }
+          show();
+        }
+        document.title = "zuno-decode-done";
+      })();
+    </script>
+  </body>
+</html>
