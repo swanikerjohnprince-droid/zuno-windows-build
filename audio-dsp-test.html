@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Zuno — audio DSP test</title>
+    <style>
+      body {
+        background: #0b0b0f;
+        color: #e8e8ef;
+        font: 14px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
+        margin: 0;
+        padding: 24px;
+      }
+      pre { white-space: pre-wrap; }
+      .pass { color: #6ee7a8; }
+      .fail { color: #ff8080; }
+    </style>
+  </head>
+  <body>
+    <h1>Audio DSP test</h1>
+    <p>
+      Runs the WSOLA deck processor through an offline context and measures what comes out:
+      the pitch of a 440 Hz tone and how long the result lasts.
+    </p>
+    <pre id="out">running…</pre>
+    <script type="module" src="/src/audioDspTest.ts"></script>
+  </body>
+</html>
