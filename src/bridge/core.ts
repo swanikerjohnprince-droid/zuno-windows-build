@@ -92,9 +92,21 @@ async function callServer<T>(base: string, cmd: string, args: InvokeArgs): Promi
     );
   }
 
-  const payload = await response.json().catch(() => null) as
-    | { result?: T; error?: string }
-    | null;
+  /*
+   * The body is read as text rather than parsed by `response.json()`.
+   *
+   * A command that takes a while gets a newline from the server every fifteen seconds
+   * while it runs, so the client does not give up on it for being quiet — and that
+   * newline is in front of the JSON. JSON does not allow leading whitespace in the
+   * strict sense, so it is trimmed off here rather than hoped for.
+   */
+  let payload: { result?: T; error?: string } | null = null;
+  try {
+    const text = await response.text();
+    if (text.trim()) payload = JSON.parse(text.trim()) as { result?: T; error?: string };
+  } catch {
+    payload = null;
+  }
 
   if (!response.ok || payload?.error) {
     throw new Error(payload?.error ?? `the server returned HTTP ${response.status}`);

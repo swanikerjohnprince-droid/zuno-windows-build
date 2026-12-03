@@ -26,6 +26,7 @@ import { spawn } from "node:child_process";
 import net from "node:net";
 import { repairId3Tag } from "./id3.mjs";
 import { closeBrowserTree, removeDirectoryEventually } from "./browser.mjs";
+import { holdResponse, KEEPALIVE_MS } from "./keepalive.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, "..");
@@ -1470,6 +1471,25 @@ function broadcast(event, payload) {
   }
 }
 
+/**
+ * Keeps the event stream alive.
+ *
+ * A browser gives up on a response that has said nothing for five minutes, and an event
+ * stream says nothing whenever nothing is happening — which, for an app that is open
+ * and idle, is most of the time. A comment line is ignored by the event stream's parser
+ * and counts as a byte all the same, so the connection survives an idle afternoon
+ * instead of being torn down and rebuilt every five minutes.
+ */
+setInterval(() => {
+  for (const client of sseClients) {
+    try {
+      client.write(": ping\n\n");
+    } catch {
+      sseClients.delete(client);
+    }
+  }
+}, KEEPALIVE_MS).unref();
+
 // ---------------------------------------------------------------------------
 // HTTP server
 // ---------------------------------------------------------------------------
@@ -1545,6 +1565,13 @@ const server = createServer(async (request, response) => {
   const pathname = url.pathname;
 
   /*
+   * A client that goes away mid-response is not a failure, and it is not a throw either:
+   * it is an event on the response stream. Nothing else is listening for it, and an
+   * event nobody listens for takes the server down.
+   */
+  response.on("error", () => {});
+
+  /*
    * Cross-origin access.
    *
    * The companion server is a local helper, and the frontend may be served from anywhere:
@@ -1583,13 +1610,21 @@ const server = createServer(async (request, response) => {
         response.end(JSON.stringify({ error: `unknown command: ${cmd}` }));
         return;
       }
+
+      /*
+       * The command may take minutes, so the response is held open and kept alive while
+       * it runs. See `keepalive.mjs`.
+       */
+      const held = holdResponse(response);
+      // The response, not the request: a request's "close" means its body has been
+      // read, which has already happened by now.
+      response.on("close", () => held.abandon());
+
       try {
         const result = await handler(args ?? {});
-        response.writeHead(200, { "content-type": "application/json" });
-        response.end(JSON.stringify({ result: result ?? null }));
+        held.finish(200, { result: result ?? null });
       } catch (error) {
-        response.writeHead(500, { "content-type": "application/json" });
-        response.end(JSON.stringify({ error: error?.message ?? String(error) }));
+        held.finish(500, { error: error?.message ?? String(error) });
       }
       return;
     }
@@ -1602,6 +1637,11 @@ const server = createServer(async (request, response) => {
       });
       response.write(": connected\n\n");
       sseClients.add(response);
+      // A browser that closes the tab takes the socket with it, and the write that finds
+      // out is an event on the response rather than a throw. Nothing is listening for it,
+      // and an event nobody listens for takes the server down.
+      response.on("error", () => sseClients.delete(response));
+      response.on("close", () => sseClients.delete(response));
       request.on("close", () => sseClients.delete(response));
       return;
     }

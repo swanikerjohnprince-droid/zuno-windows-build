@@ -24,10 +24,17 @@ const PORT = Number(process.env.ZUNO_PORT ?? 8787);
 const TESTS = [
   ["the ID3v2 repair", "server/test-id3.mjs", []],
   ["the audio worklet", "server/test-dsp.mjs", []],
+  ["the long answer", "server/test-ipc-keepalive.mjs", []],
   ["the installable app", "server/test-pwa.mjs", []],
   ["the sign-in cleanup", "server/test-signin-cleanup.mjs", []],
   ["the download progress", "server/test-download-progress.mjs", []],
-  ["the browser's decoder", "server/test-web-decode.mjs", []],
+  /*
+   * The short track only. The long one is the interesting case — a decoded track is
+   * four bytes per sample per channel, so a long one is hundreds of megabytes — but it
+   * is twenty megabytes to download at the label's own pace, and the suite is already
+   * at the mercy of that pace. Run `node server/test-web-decode.mjs` by hand for both.
+   */
+  ["the browser's decoder", "server/test-web-decode.mjs", ["444"]],
   ["the whole app", "server/test-app.mjs", []],
 ];
 

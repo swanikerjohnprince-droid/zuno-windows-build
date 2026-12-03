@@ -402,6 +402,21 @@ Three things are done about that:
 - **A dead transfer is retried.** The slowness is per connection, so the second attempt to
   a URL whose first attempt crawled is routinely the quick one.
 
+### The request that takes minutes
+
+The app asks the server to download a track, and the answer comes back when the track
+has arrived. That can be several minutes, and a browser that has heard nothing for five
+minutes gives up on the request — Chrome's timeout is on the silence, not on the work.
+
+So the server holds the response open and says it is alive: after half a minute the
+response is flushed, and a newline goes out every fifteen seconds after that. The
+heartbeat is a newline because JSON does not mind a newline in front of it, and the
+answer the client reads is the same answer it always was.
+
+The event stream gets the same treatment, for the same reason. An app that is open and
+idle is silent for hours, and a stream that is torn down and rebuilt every five minutes
+is a stream that is always reconnecting.
+
 ---
 
 ## Tests
@@ -414,6 +429,7 @@ npm run test:web                 # every browser test, with the server started f
 node server/test-id3.mjs         # the ID3v2 repair
 node server/test-dsp.mjs         # the WSOLA worklet, in a real browser
 node server/test-decode.mjs FILE # decodeAudioData on a file, in a real browser
+node server/test-ipc-keepalive.mjs # a long answer still arrives
 node server/test-pwa.mjs         # the installable app, and the offline reload
 node server/test-signin-cleanup.mjs # the sign-in closes the browser it opened
 node server/test-download-progress.mjs # the download reports its progress
@@ -424,6 +440,9 @@ node server/test-app.mjs         # the whole app, playing music, in a real brows
 The last seven need the companion server running, and all seven drive a headless Chrome
 over the DevTools protocol. `npm run test:web` starts the server, runs them in turn and
 stops it again.
+
+Two of them need nothing at all: the ID3 repair and the long-answer test both run on
+their own.
 
 The app test plays a fixed track, found by searching for it rather than by taking the
 first row of the label's live "most played" list — that list is ordered by how often a

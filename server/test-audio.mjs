@@ -4,18 +4,7 @@
 //   3. GET the returned media URL and check the bytes are real audio
 import { readFileSync } from "node:fs";
 
-const SERVER = process.env.ZUNO_SERVER ?? "http://127.0.0.1:8787";
-
-async function ipc(cmd, args = {}) {
-  const res = await fetch(`${SERVER}/__zuno/ipc`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ cmd, args }),
-  });
-  const payload = await res.json();
-  if (!res.ok || payload.error) throw new Error(`${cmd}: ${payload.error ?? res.status}`);
-  return payload.result;
-}
+import { ipc } from "./ipc.mjs";
 
 const VIDEO = "dQw4w9WgXcQ";
 

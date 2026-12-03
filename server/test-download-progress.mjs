@@ -14,6 +14,8 @@
  * ```
  */
 
+import { ipc } from "./ipc.mjs";
+
 const SERVER = process.env.ZUNO_SERVER ?? "http://127.0.0.1:8787";
 const LABEL = "https://shemenmusic.com";
 
@@ -74,19 +76,22 @@ async function main() {
 
   const track = await downloadIdFor("Rose of Sharon");
   const started = Date.now();
-  const response = await fetch(`${SERVER}/__zuno/ipc`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      cmd: "fetch_audio_source",
-      args: {
-        url: `${LABEL}/download/${track.downloadId}`,
-        trackId: `shemen:${track.id}`,
-      },
-    }),
-    signal: AbortSignal.timeout(300_000),
-  });
-  const payload = await response.json();
+  let payload;
+  try {
+    payload = {
+      result: await ipc(
+        "fetch_audio_source",
+        {
+          url: `${LABEL}/download/${track.downloadId}`,
+          trackId: `shemen:${track.id}`,
+        },
+        // The server's own worst case is two attempts of ten minutes each.
+        { signal: AbortSignal.timeout(30 * 60_000) },
+      ),
+    };
+  } catch (error) {
+    payload = { error: error instanceof Error ? error.message : String(error) };
+  }
   const seconds = ((Date.now() - started) / 1000).toFixed(1);
 
   if (payload.error) {
@@ -126,20 +131,20 @@ async function main() {
    * missing the percentage the frontend reads, so the download bar never moved.
    */
   const offlineId = `zuno-test-progress-${Date.now()}`;
-  const offlineResponse = await fetch(`${SERVER}/__zuno/ipc`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      cmd: "offline_audio_save",
-      args: {
+  let offlineError = "";
+  try {
+    await ipc(
+      "offline_audio_save",
+      {
         url: `${LABEL}/download/${track.downloadId}`,
         trackId: offlineId,
       },
-    }),
-    signal: AbortSignal.timeout(300_000),
-  });
-  const offlinePayload = await offlineResponse.json();
-  check(!offlinePayload.error, "the offline save worked", offlinePayload.error ?? "");
+      { signal: AbortSignal.timeout(30 * 60_000) },
+    );
+  } catch (error) {
+    offlineError = error instanceof Error ? error.message : String(error);
+  }
+  check(!offlineError, "the offline save worked", offlineError);
 
   const offline = stream.events.filter((event) => event.name === "offline-download-progress");
   check(offline.length > 0, "the offline download reported its progress", `${offline.length} events`);
@@ -155,11 +160,7 @@ async function main() {
   }
 
   // The test's own copy must not be left in the store.
-  await fetch(`${SERVER}/__zuno/ipc`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ cmd: "offline_audio_remove", args: { trackId: offlineId } }),
-  });
+  await ipc("offline_audio_remove", { trackId: offlineId });
 
   stream.close();
 }

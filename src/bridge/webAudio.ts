@@ -623,6 +623,42 @@ function bufferBytes(buffer: AudioBuffer): number {
 }
 
 /**
+ * The tracks a deck is holding.
+ *
+ * A deck keeps its own reference to its buffer, so dropping one from the cache does not
+ * stop the music — but it does mean the track has to be decoded again to be played a
+ * second time, and that is a quarter of a gigabyte and a few seconds of work. So the
+ * tracks that are loaded are the last ones to go.
+ */
+function deckTrackIds(): Set<string> {
+  const ids = new Set<string>();
+  if (activeDeck?.trackId) ids.add(activeDeck.trackId);
+  if (standbyDeck?.trackId) ids.add(standbyDeck.trackId);
+  return ids;
+}
+
+/**
+ * Drops the oldest cached track that nothing is holding.
+ *
+ * The track being loaded is protected as well: it is on its way into a deck, and it is
+ * the very thing that was just decoded.
+ *
+ * Returns whether anything was dropped.
+ */
+function evictOldestUnprotected(alsoProtect: string | null): boolean {
+  const protectedIds = deckTrackIds();
+  if (alsoProtect) protectedIds.add(alsoProtect);
+  for (const id of bufferCache.keys()) {
+    if (protectedIds.has(id)) continue;
+    const evicted = bufferCache.get(id);
+    bufferCache.delete(id);
+    if (evicted) cachedBytes -= bufferBytes(evicted);
+    return true;
+  }
+  return false;
+}
+
+/**
  * Keeps a decoded track, and drops the ones that have to go.
  *
  * Two limits, because they answer different questions: the count says how many tracks are
@@ -632,24 +668,19 @@ function bufferBytes(buffer: AudioBuffer): number {
  */
 function rememberBuffer(trackId: string, buffer: AudioBuffer): void {
   const previous = bufferCache.get(trackId);
+  // Set again after a delete, so a track that has just been decoded counts as the
+  // newest one rather than keeping the place it had the first time round.
+  bufferCache.delete(trackId);
   bufferCache.set(trackId, buffer);
   if (previous) cachedBytes -= bufferBytes(previous);
   cachedBytes += bufferBytes(buffer);
 
   while (bufferCache.size > BUFFER_CACHE_LIMIT) {
-    const oldest = bufferCache.keys().next().value;
-    if (oldest === undefined) break;
-    const evicted = bufferCache.get(oldest);
-    bufferCache.delete(oldest);
-    if (evicted) cachedBytes -= bufferBytes(evicted);
+    if (!evictOldestUnprotected(trackId)) break;
   }
 
-  while (cachedBytes > BUFFER_CACHE_BYTES_LIMIT && bufferCache.size > 1) {
-    const oldest = bufferCache.keys().next().value;
-    if (oldest === undefined || oldest === trackId) break;
-    const evicted = bufferCache.get(oldest);
-    bufferCache.delete(oldest);
-    if (evicted) cachedBytes -= bufferBytes(evicted);
+  while (cachedBytes > BUFFER_CACHE_BYTES_LIMIT) {
+    if (!evictOldestUnprotected(trackId)) break;
   }
 }
 

@@ -85,31 +85,34 @@ export async function closeBrowserTree(pid, attempts = 3) {
  * Kills whatever is still holding a directory.
  *
  * `taskkill /T` walks the tree as it is at that moment, and a browser on its way out can
- * start a utility process after the walk has passed it — a crash handler, most often,
- * which lives in the profile directory and keeps a file open there. The command line is
- * the reliable way to find what is left, and the profile's own name is on it.
+ * start a utility process after the walk has passed it — a GPU process after a crash,
+ * most often, which lives in the profile directory and keeps a file open there. The
+ * command line is the reliable way to find what is left, and the profile's own name is
+ * on it.
  *
  * The name is matched rather than the path because Windows hands the same directory to
  * the browser under its short form, and the long path would not match.
+ *
+ * The name goes through the environment rather than the command line: PowerShell
+ * concatenates a `-Command` string with the arguments after it, so a name passed that
+ * way lands at the end of the script instead of in `$args`, and the script quietly does
+ * nothing.
  */
 async function killProcessesUsingProfile(dir) {
   if (process.platform !== "win32") return;
   const name = basename(dir);
-  /*
-   * The needle is on this command's own command line, so the script has to skip itself:
-   * killing the process that is doing the killing takes the whole pipeline down with it,
-   * and everything after the first match goes unprocessed.
-   */
   const script = [
-    "$needle = $args[0]",
+    "$needle = $env:ZUNO_PROFILE_NEEDLE",
+    "if (-not $needle) { exit 0 }",
     "Get-CimInstance Win32_Process",
     "  | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine.Contains($needle) }",
     "  | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
   ].join("\n");
   try {
-    spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script, name], {
+    spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
       stdio: "ignore",
       timeout: 30_000,
+      env: { ...process.env, ZUNO_PROFILE_NEEDLE: name },
     });
   } catch {
     // Best effort.

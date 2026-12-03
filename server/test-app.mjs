@@ -21,8 +21,15 @@ import { launchBrowser } from "./cdp.mjs";
 const APP_URL = process.argv[2] ?? "http://127.0.0.1:8787/";
 const PORT = 9800 + Math.floor(Math.random() * 400);
 
-/** How long the track may take to load before the test gives up on it. */
-const LOAD_TIMEOUT_MS = 300_000;
+/**
+ * How long the track may take to load before the test gives up on it.
+ *
+ * Generous on purpose. The track comes from the label, whose throughput swings between
+ * 70 kB/s and 1.3 MB/s on the same connection, and the server gives a stalled connection
+ * a minute and then tries again — so a load can take several minutes on a bad day and
+ * still be perfectly healthy.
+ */
+const LOAD_TIMEOUT_MS = 20 * 60_000;
 /** How long the position is watched for movement. */
 const PLAY_TIMEOUT_MS = 40_000;
 

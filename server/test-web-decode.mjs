@@ -13,6 +13,7 @@
  */
 
 import { launchBrowser } from "./cdp.mjs";
+import { ipc } from "./ipc.mjs";
 
 const SERVER = process.env.ZUNO_SERVER ?? "http://127.0.0.1:8787";
 const LABEL = "https://shemenmusic.com";
@@ -32,16 +33,19 @@ async function downloadIds() {
 /** Asks the companion server to download a track and publish it. */
 async function publish(trackId, url) {
   const started = Date.now();
-  const response = await fetch(`${SERVER}/__zuno/ipc`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ cmd: "fetch_audio_source", args: { url, trackId } }),
-    // The label's throughput swings wildly, so the wait has to be generous.
-    signal: AbortSignal.timeout(600_000),
-  });
-  const payload = await response.json();
-  if (payload.error) throw new Error(payload.error);
-  return { ...payload.result, downloadMs: Date.now() - started };
+  const result = await ipc(
+    "fetch_audio_source",
+    { url, trackId },
+    /*
+     * Generous on purpose. The server gives a stalled connection a minute and then tries
+     * again, and a whole attempt may run for ten minutes, so the server's own worst case
+     * is twenty minutes. A deadline shorter than that would cut the test off while the
+     * server was still working, and report a timeout where the truth is "the label is
+     * slow today".
+     */
+    { signal: AbortSignal.timeout(30 * 60_000) },
+  );
+  return { ...result, downloadMs: Date.now() - started };
 }
 
 async function main() {
