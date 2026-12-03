@@ -42,8 +42,12 @@ import { hydrateHomeSectionSettings } from "./ui/settings/homeSections";
 import { hydrateTrackListView } from "./ui/settings/trackListView";
 import { applyRenderEffects, hydrateRenderEffects } from "./ui/settings/renderEffects";
 import { startMemoryReport } from "./internal/memoryReport";
+import { registerServiceWorker } from "@/internal/serviceWorkerEntry";
 
 logInternalInfo("main.bootstrap start");
+// The web build's service worker, which makes the app installable and opens it with no
+// network. The desktop build resolves this to a no-op.
+registerServiceWorker();
 // Before React mounts: a resolution restored after first paint is a resolution that already
 // let its image flash the fallback icon.
 hydrateArtworkCache();

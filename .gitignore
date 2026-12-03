@@ -34,6 +34,11 @@ dist-ssr
 # Tooling caches
 .eslintcache
 
+# The companion server's data: the offline store, the logs, the accounts and the
+# throwaway profiles the sign-in uses. None of it belongs in the repository — and the
+# accounts file holds a session cookie.
+.zuno-data/
+
 # Rust application lockfiles should be committed for reproducible builds.
 
 outputs/*

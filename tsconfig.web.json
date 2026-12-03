@@ -1,0 +1,33 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    /*
+     * The web build's type surface.
+     *
+     * These `paths` point the Tauri imports at the browser stand-ins in `src/bridge/`,
+     * which is what `vite.config.web.ts` does at bundle time. The point of doing it
+     * here too is that `tsc` then checks the app against the *shim's* signatures — a
+     * method the shim forgot to implement shows up as a type error rather than as a
+     * runtime failure in the browser.
+     */
+    "paths": {
+      "@/*": ["./src/*"],
+      "@/internal/buildTarget": ["./src/bridge/buildTarget.ts"],
+      "@/internal/serviceWorkerEntry": ["./src/bridge/serviceWorkerEntry.ts"],
+      "@tauri-apps/api/core": ["./src/bridge/core.ts"],
+      "@tauri-apps/api/event": ["./src/bridge/event.ts"],
+      "@tauri-apps/api/window": ["./src/bridge/window.ts"],
+      "@tauri-apps/api/dpi": ["./src/bridge/dpi.ts"],
+      "@tauri-apps/api/webviewWindow": ["./src/bridge/webviewWindow.ts"],
+      "@tauri-apps/api/app": ["./src/bridge/app.ts"],
+      "@tauri-apps/plugin-process": ["./src/bridge/pluginProcess.ts"],
+      "@tauri-apps/plugin-updater": ["./src/bridge/pluginUpdater.ts"],
+      "@tauri-apps/plugin-opener": ["./src/bridge/pluginOpener.ts"],
+      "@tauri-apps/plugin-dialog": ["./src/bridge/pluginDialog.ts"],
+      "@tauri-apps/plugin-autostart": ["./src/bridge/pluginAutostart.ts"]
+    }
+  },
+  "include": ["src"],
+  "references": []
+}
