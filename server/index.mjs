@@ -540,11 +540,39 @@ function sniffContainerMime(bytes) {
 // Offline store
 // ---------------------------------------------------------------------------
 
+/**
+ * Where a track's offline copy lives.
+ *
+ * A track id is not necessarily a file name. The labels' ids carry a colon —
+ * `shemen:452` — and Windows does not allow a colon in a file name at all; and an id
+ * that could walk out of the directory must not be able to.
+ *
+ * So the characters that are illegal or dangerous are escaped and everything else is
+ * left alone. A YouTube id comes out unchanged, and a label's id comes out as
+ * `shemen%3A452`, which `decodeURIComponent` turns back into the id.
+ *
+ * The desktop build refuses a label's id outright, so a track from the label cannot be
+ * saved for offline there. The web build can, and does.
+ */
 function offlineEntryPath(trackId) {
-  if (!trackId || trackId.includes("..") || /[\\/:]/.test(trackId)) {
-    throw new Error("invalid track id");
+  if (!trackId) throw new Error("invalid track id");
+  const name = trackId.replace(/[^A-Za-z0-9._~!()*'-]/g, (character) =>
+    encodeURIComponent(character).toUpperCase(),
+  );
+  // A name the file system would refuse anyway, and one long enough to be a problem.
+  if (!name || name.length > 200) throw new Error("invalid track id");
+  return join(OFFLINE_DIR, `${name}.bin`);
+}
+
+/** The track id a file in the offline store belongs to. */
+function trackIdFromEntryName(name) {
+  try {
+    return decodeURIComponent(name);
+  } catch {
+    // Not an escaped id — a file from an older version, or one of somebody else's.
+    // As it is.
+    return name;
   }
-  return join(OFFLINE_DIR, `${trackId}.bin`);
 }
 
 async function listOfflineEntries() {
@@ -560,7 +588,12 @@ async function listOfflineEntries() {
     const path = join(OFFLINE_DIR, name);
     try {
       const stat = statSync(path);
-      out.push({ trackId: name.slice(0, -4), byteLength: stat.size, modifiedAt: stat.mtimeMs });
+      out.push({
+        trackId: trackIdFromEntryName(name.slice(0, -4)),
+        fileName: name,
+        byteLength: stat.size,
+        modifiedAt: stat.mtimeMs,
+      });
     } catch {
       // Raced with a delete; skip it.
     }
@@ -1010,11 +1043,31 @@ const handlers = {
     const target = offlineEntryPath(trackId);
     const part = `${target}.part`;
 
-    const bytes = await downloadAudio(
-      url,
-      cookie ?? null,
-      progressReporter("offline-download-progress", trackId),
-    );
+    /*
+     * The track may already be in hand.
+     *
+     * The app downloads a track to play it, and the offline copy is the same bytes.
+     * Fetching them a second time is minutes of somebody else's bandwidth for nothing —
+     * and the label's bandwidth is the scarce thing in this whole arrangement.
+     */
+    const published = mediaItems.get(`stream-${trackId}`);
+    let bytes;
+    if (published?.bytes) {
+      bytes = published.bytes;
+      // The copy is already whole, so the progress goes straight to the end.
+      broadcast("offline-download-progress", {
+        trackId,
+        receivedBytes: bytes.length,
+        totalBytes: bytes.length,
+        percent: 100,
+      });
+    } else {
+      bytes = await downloadAudio(
+        url,
+        cookie ?? null,
+        progressReporter("offline-download-progress", trackId),
+      );
+    }
 
     // Write to a .part and rename, so an interrupted write can never leave a truncated
     // file that looks complete.
@@ -1067,7 +1120,9 @@ const handlers = {
     for (const entry of entries) {
       if (used <= maxBytes) break;
       try {
-        await unlink(offlineEntryPath(entry.trackId));
+        // The file's own name, not one worked out from the track id: a file from an
+        // older version, or one whose name is not an escaped id, still has to go.
+        await unlink(join(OFFLINE_DIR, entry.fileName));
         used -= entry.byteLength;
       } catch {
         // Already gone.

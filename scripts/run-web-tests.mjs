@@ -27,6 +27,7 @@ const TESTS = [
   ["the long answer", "server/test-ipc-keepalive.mjs", []],
   ["the installable app", "server/test-pwa.mjs", []],
   ["the sign-in cleanup", "server/test-signin-cleanup.mjs", []],
+  ["the offline store", "server/test-offline-store.mjs", []],
   ["the download progress", "server/test-download-progress.mjs", []],
   /*
    * The short track only. The long one is the interesting case — a decoded track is

@@ -322,6 +322,12 @@ A downloaded track is a file in `.zuno-data/offline-audio-v1/`, named after the 
 id. The server keeps them; the browser asks for them by id and the server serves them
 with the byte ranges the player needs.
 
+The id is escaped into a file name rather than used as one. The labels' ids carry a
+colon — `shemen:452` — and Windows does not allow a colon in a file name at all, so the
+store writes `shemen%3A452.bin` and reads the id back out of it. The desktop build
+refuses a label's id outright, so a track from the label cannot be saved for offline
+there; in the browser it can.
+
 ---
 
 ## The audio engine
@@ -402,6 +408,10 @@ Three things are done about that:
 - **A dead transfer is retried.** The slowness is per connection, so the second attempt to
   a URL whose first attempt crawled is routinely the quick one.
 
+- **A track is not fetched twice.** The app downloads a track to play it, and the offline
+  copy is the same bytes, so the server writes the copy it already has rather than
+  spending the label's bandwidth on it again.
+
 ### The request that takes minutes
 
 The app asks the server to download a track, and the answer comes back when the track
@@ -432,14 +442,15 @@ node server/test-decode.mjs FILE # decodeAudioData on a file, in a real browser
 node server/test-ipc-keepalive.mjs # a long answer still arrives
 node server/test-pwa.mjs         # the installable app, and the offline reload
 node server/test-signin-cleanup.mjs # the sign-in closes the browser it opened
+node server/test-offline-store.mjs # the offline store's file naming
 node server/test-download-progress.mjs # the download reports its progress
 node server/test-web-decode.mjs  # the browser fetches and decodes a real track
 node server/test-app.mjs         # the whole app, playing music, in a real browser
 ```
 
-The last seven need the companion server running, and all seven drive a headless Chrome
-over the DevTools protocol. `npm run test:web` starts the server, runs them in turn and
-stops it again.
+Eight of them need the companion server running, and six of those drive a headless
+Chrome over the DevTools protocol. `npm run test:web` starts the server, runs them in
+turn and stops it again.
 
 Two of them need nothing at all: the ID3 repair and the long-answer test both run on
 their own.

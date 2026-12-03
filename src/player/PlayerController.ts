@@ -220,9 +220,16 @@ export class PlayerController {
   private stopAfterTrack: Track | null = null;
   /** Wall-clock ms at which the sleep timer fires, or null when it is off. */
   private sleepTimerDeadline: number | null = null;
-  private sleepTimerId: number | null = null;
+  /**
+   * The timer handles.
+   *
+   * `ReturnType` rather than `number`: in a browser a timer handle is a number, and
+   * under Node it is an object. The field has to say which, or the assignment is a type
+   * error in one of the two — and this file is built for both.
+   */
+  private sleepTimerId: ReturnType<typeof globalThis.setTimeout> | null = null;
   /** Fade the last few seconds, so sleep does not end on an abrupt cut. */
-  private sleepFadeId: number | null = null;
+  private sleepFadeId: ReturnType<typeof globalThis.setTimeout> | null = null;
   /** Coalesces a burst of skip forward/back clicks — see `NavigationCoalescer`. */
   private readonly navigationCoalescer = new NavigationCoalescer();
   private playbackOrderMode: PlaybackOrderMode = "in-order";
@@ -233,8 +240,8 @@ export class PlayerController {
   private warmingStream = false;
   private crossfadeSec = 0;
   private gaplessEnabled = true;
-  private transitionTimerId: number | null = null;
-  private scrobbleTimerId: number | null = null;
+  private transitionTimerId: ReturnType<typeof globalThis.setInterval> | null = null;
+  private scrobbleTimerId: ReturnType<typeof globalThis.setInterval> | null = null;
   private playbackSettingsTimerId: ReturnType<typeof setTimeout> | null = null;
   private transitioning = false;
   /** Set once the controller is disposed, so a late subscription can be undone. */
@@ -860,7 +867,7 @@ export class PlayerController {
           if (progress < 1) this.sleepFadeId = globalThis.setTimeout(step, 250);
         };
         step();
-      }, durationMs - SLEEP_FADE_MS) as unknown as number;
+      }, durationMs - SLEEP_FADE_MS);
     }
 
     this.sleepTimerId = globalThis.setTimeout(() => {
@@ -869,7 +876,7 @@ export class PlayerController {
       this.clearSleepTimer();
       logInternalInfo("PlayerController.sleepTimer fired");
       this.emit();
-    }, durationMs) as unknown as number;
+    }, durationMs);
 
     logInternalInfo("PlayerController.setSleepTimer", { minutes });
     this.emit();

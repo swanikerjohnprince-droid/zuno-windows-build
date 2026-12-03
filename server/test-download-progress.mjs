@@ -162,6 +162,44 @@ async function main() {
   // The test's own copy must not be left in the store.
   await ipc("offline_audio_remove", { trackId: offlineId });
 
+  /*
+   * A track that is already in hand is not fetched again.
+   *
+   * The app downloads a track to play it, and the offline copy is the same bytes. The
+   * label's bandwidth is the scarce thing in this whole arrangement, so fetching them
+   * twice is the waste this avoids.
+   */
+  const reuseId = `shemen:${track.id}`;
+  const reuseStarted = Date.now();
+  let reuseError = "";
+  try {
+    await ipc("offline_audio_save", {
+      url: `${LABEL}/download/${track.downloadId}`,
+      trackId: reuseId,
+    });
+  } catch (error) {
+    reuseError = error instanceof Error ? error.message : String(error);
+  }
+  const reuseSeconds = (Date.now() - reuseStarted) / 1000;
+  check(!reuseError, "a track already in hand can be saved offline", reuseError);
+  // A download of this track takes minutes. A copy of the bytes on disk takes seconds.
+  check(
+    reuseSeconds < 10,
+    "a track already in hand is not fetched again",
+    `${reuseSeconds.toFixed(1)}s`,
+  );
+
+  const reused = stream.events.filter(
+    (event) => event.name === "offline-download-progress" && event.payload.trackId === reuseId,
+  );
+  check(
+    reused.length > 0 && reused[reused.length - 1].payload.percent === 100,
+    "the reused copy reports itself as complete",
+    `${reused.length} events`,
+  );
+
+  await ipc("offline_audio_remove", { trackId: reuseId });
+
   stream.close();
 }
 
