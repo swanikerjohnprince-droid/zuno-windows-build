@@ -120,6 +120,36 @@ yay -S zuno     # or: paru -S zuno
 
 <br />
 
+## In the browser
+
+Zuno also runs as an installable web app. The player, the queues, the DJ decks, the
+downloads and the offline store all work in a browser; the desktop build is untouched and
+keeps its Rust engine.
+
+```bash
+npm install
+npm run web
+```
+
+That builds the bundle and serves it on <http://127.0.0.1:8787>, where the browser can
+install it as an app.
+
+The browser cannot call YouTube's API on its own — the request is refused before it
+leaves — and the signed audio URLs are bound to the machine that fetched them. So the app
+talks to a small companion server, which has no dependencies at all:
+
+```bash
+npm run web:start    # run it in the background, detached from the terminal
+npm run web:stop     # stop it again
+```
+
+The frontend is a plain static bundle, so it can be hosted anywhere free — Cloudflare
+Pages, GitHub Pages, Netlify — while the server stays on the machine that plays the
+music. [`docs/web.md`](docs/web.md) has the whole picture: what changed, what it costs,
+and how to deploy it.
+
+<br />
+
 ## Platform support
 
 - **Windows** — primary target; the most tested of the three.
@@ -249,6 +279,7 @@ The `docs/` folder documents the codebase:
 - [`docs/architecture.md`](docs/architecture.md) — system overview and module map
 - [`docs/frontend.md`](docs/frontend.md) — React structure, styling tokens, icon conventions
 - [`docs/backend.md`](docs/backend.md) — Rust commands and the IPC surface
+- [`docs/web.md`](docs/web.md) — the browser build, the companion server, and deploying both
 
 ### Contributing
 

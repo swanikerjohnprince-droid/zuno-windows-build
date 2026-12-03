@@ -1,0 +1,431 @@
+# Running Zuno in the browser
+
+The desktop app is a Tauri program: a React frontend, a Rust backend, and a system audio
+device. The web build keeps the frontend and replaces the other two.
+
+This document says what changed, what it costs, and how to put it somewhere that costs
+nothing.
+
+---
+
+## The shape of it
+
+```
+  the browser ──────── the static bundle ────────┐
+      │                                            │
+      │  fetch("/__zuno/ipc")                     │  (same origin)
+      ▼                                            ▼
+  the page  ────────── the companion server ───────┘
+                        (Node, no dependencies)
+                            │
+                            ├── YouTube's API
+                            ├── the label's MP3s
+                            ├── the offline store
+                            ├── Discord's presence
+                            └── Last.fm's scrobbling
+```
+
+The frontend is an ordinary static bundle. The companion server is a single Node file
+with no dependencies at all: `node server/index.mjs`.
+
+### Why a server is needed at all
+
+Three things in the app cannot happen in a browser:
+
+1. **YouTube's API.** The browser sends a preflight request before a cross-origin POST.
+   YouTube answers it with a 403 and no `Access-Control-Allow-Origin` header, so the
+   request never leaves. A server can make the same call and send the answer on.
+
+2. **The audio URLs are bound to the machine that fetched them.** A signed
+   `googlevideo` URL carries an `ip=` parameter, and the signature covers it. Fetching
+   the URL from one machine and playing the bytes on another gets a 403. So the machine
+   that downloads the audio has to be the machine that plays it.
+
+3. **Discord's presence and Last.fm's scrobbling.** Discord wants a local socket; Last.fm
+   wants a signed request.
+
+The browser keeps the parts it is better at: decoding audio with the Web Audio API,
+caching in IndexedDB, and reading local files through the File System Access API.
+
+### What it costs
+
+Nothing, if the server runs on the machine that plays the music — which is where it has
+to run anyway, because of the IP binding.
+
+The frontend is a static bundle, so it can live on any free static host. If you would
+rather not run the server at all, put the frontend and the server on the same free
+host — but then the audio is fetched from that host's IP, and the URLs are signed for
+*your* IP, so the audio will not play. **The server has to be on the machine that plays
+the music.**
+
+---
+
+## Running it locally
+
+```sh
+npm install
+npm run web
+```
+
+That builds the bundle if it is out of date, starts the companion server, and serves
+everything on <http://127.0.0.1:8787>.
+
+The pieces can also be run on their own:
+
+| Command | What it does |
+| --- | --- |
+| `npm run web` | Build if needed, start the server, serve the app |
+| `npm run web:server` | Start the companion server only, in the foreground |
+| `npm run web:start` | Start the companion server in the background, detached from the terminal |
+| `npm run web:stop` | Stop the background server |
+| `npm run web:status` | Say whether the background server is running |
+| `npm run web:build` | Build the bundle only |
+| `npm run web:dev` | The Vite dev server, proxying `/__zuno` to the companion server |
+
+The background server is the one to use for an installed app. A browser tab is not a
+good place to keep the backend: closing the tab should not close the server, and the
+server should outlive the terminal that started it. `npm run web:start` detaches it and
+writes its process id to `.zuno-data/server.pid`, which `npm run web:stop` uses to shut
+it down again — along with anything it opened, so a sign-in browser does not outlive the
+server that launched it.
+
+The server takes two environment variables:
+
+| Variable | Default | What it means |
+| --- | --- | --- |
+| `ZUNO_HOST` | `127.0.0.1` | The address to listen on |
+| `ZUNO_PORT` | `8787` | The port to listen on |
+
+To let another machine on the network reach it, set `ZUNO_HOST=0.0.0.0`. Be careful
+with that: the server has no authentication, and anyone who can reach it can sign in to
+your YouTube account as you.
+
+### The browser the sign-in opens
+
+Signing in opens a real browser window, because that is the only way to get a session the
+app can use. It is closed again when the sign-in ends — both when it succeeds and when it
+times out.
+
+Closing it means more than closing the window. A browser is a parent and a few dozen
+renderers, and killing only the parent leaves the rest running; and its profile — a
+disposable user data directory, around a hundred megabytes — cannot be deleted while
+anything still holds a file in it. So the whole tree is killed, the profile is removed
+with retries, and anything still holding it is found by its command line and killed
+there. A sign-in that did not clean up after itself left a whole browser behind every
+time, which is how a single afternoon of trying to sign in filled the disk.
+
+---
+
+## Installing it as an app
+
+The web build is a PWA. Chrome and Edge offer "Install" in the address bar; Safari
+offers "Add to Dock" on the share sheet.
+
+The service worker caches the app's shell — the page, the bundles and the icons — so the
+app opens with no network at all. What it deliberately does not cache is the companion
+server's traffic: a cached copy of a track would be a stale copy of a track.
+
+A page load is the one request the app cannot do without, so the worker asks the network
+first and gives it four seconds. If the network does not answer in that time — or answers
+with nothing at all — the cached shell is used instead, and the app opens anyway. The
+bundles carry hashed names, so a given name always means the same bytes and the worker
+has nothing to refresh; the files that do change, the manifest and the icons, are
+rewritten by each build, and each build installs a fresh cache.
+
+For the install to be offered, the page has to be served over `https://` (or
+`http://localhost`). `http://127.0.0.1` counts as a secure origin.
+
+### When the companion server is not there
+
+The browser build starts without the companion server and stays usable: the shell loads,
+the settings open, the downloaded tracks are still there. What it cannot do is talk to
+YouTube Music or to the labels, because that is what the server is for.
+
+It says so in a toast in the corner rather than in a dialog. A dialog would be wrong
+here: `window.alert` stops every script in the page until it is dismissed, so a browser
+that opened with an alert on top of it would look frozen — and an installed app opened
+from the home screen has no obvious way past a dialog that appears before the first
+paint.
+
+---
+
+## Hosting the frontend for free
+
+The bundle in `dist/` is the whole frontend. Build it and upload it:
+
+```sh
+npm run web:build
+```
+
+Then point any static host at `dist/`.
+
+### Cloudflare Pages
+
+Free, unlimited, and the shortest path:
+
+1. Push the repository to GitHub or GitLab.
+2. In Cloudflare, **Workers & Pages → Create → Pages → Connect to Git**.
+3. Build command: `npm run web:build`
+4. Build output directory: `dist`
+5. Node version: 20 or newer (set it under **Settings → Builds → Environment variables**)
+
+### GitHub Pages
+
+Free for public repositories.
+
+1. Push the repository to GitHub.
+2. **Settings → Pages → Source: GitHub Actions**.
+3. Add `.github/workflows/pages.yml`:
+
+   ```yaml
+   name: Deploy the web build to Pages
+   on:
+     push:
+       branches: [main]
+     workflow_dispatch:
+   permissions:
+     contents: read
+     pages: write
+     id-token: write
+   jobs:
+     build:
+       runs-on: ubuntu-latest
+       steps:
+         - uses: actions/checkout@v4
+         - uses: actions/setup-node@v4
+           with:
+             node-version: 20
+         - run: npm ci
+         - run: npm run web:build
+         - uses: actions/upload-pages-artifact@v3
+           with:
+             path: dist
+     deploy:
+       needs: build
+       runs-on: ubuntu-latest
+       environment:
+         name: github-pages
+         url: ${{ steps.deployment.outputs.page_url }}
+       steps:
+         - uses: actions/deploy-pages@v4
+           id: deployment
+   ```
+
+4. Wait for the run, then copy the URL out of the job's summary.
+
+The repository is a single-page app, so add a `404.html` that is a copy of
+`index.html` — GitHub Pages serves it for any path the router does not know:
+
+```sh
+cp dist/index.html dist/404.html
+```
+
+### Other hosts
+
+Netlify, Vercel (static), GitLab Pages and Render's static sites all work the same way:
+build command `npm run web:build`, output directory `dist`, and a rewrite rule that
+sends every path to `/index.html`.
+
+---
+
+## Pointing the app at the server
+
+When the frontend and the server are on the same origin, there is nothing to configure:
+the page asks for `/__zuno/ipc` and the server answers.
+
+When the frontend is hosted elsewhere, the page has to be told where the server is. It
+finds it by itself in the common case — it tries the same origin, then
+`http://127.0.0.1:8787` — and remembers the answer. Three ways to say it explicitly:
+
+| Where | How |
+| --- | --- |
+| The link | `https://your-app.pages.dev/?server=http://127.0.0.1:8787` |
+| The browser | `localStorage.setItem("zuno.server.base", "http://127.0.0.1:8787")` |
+| The page | A `ZUNO_SERVER` global, set before the app's scripts run |
+
+The query parameter is remembered, so it only has to be typed once.
+
+### A note on `https` and `http`
+
+A page served over `https` may not fetch an `http` address — with one exception:
+`localhost` and `127.0.0.1` count as secure origins, so a page on
+`https://your-app.pages.dev` may talk to `http://127.0.0.1:8787`.
+
+Chrome asks for permission first. That is the *private network access* preflight, and
+the companion server answers it with `Access-Control-Allow-Private-Network: true`.
+
+Safari does not make the exception, and Firefox has made it only recently. On those
+browsers, host the server on a machine with a certificate, or serve the frontend from
+the server itself.
+
+---
+
+## Running the server somewhere else
+
+The server has to be on the machine that plays the music, so "somewhere else" means
+somewhere else on that machine — a container, a service, a tiny VM.
+
+### As a service
+
+```sh
+node server/index.mjs
+```
+
+With systemd:
+
+```ini
+[Unit]
+Description=Zuno companion server
+After=network.target
+
+[Service]
+WorkingDirectory=/opt/zuno
+ExecStart=/usr/bin/node server/index.mjs
+Environment=ZUNO_HOST=127.0.0.1
+Environment=ZUNO_PORT=8787
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
+### In a container
+
+```dockerfile
+FROM node:20-alpine
+WORKDIR /app
+COPY server ./server
+COPY dist ./dist
+ENV ZUNO_HOST=0.0.0.0
+EXPOSE 8787
+CMD ["node", "server/index.mjs"]
+```
+
+The container's address is not `127.0.0.1` from the browser's point of view, so the
+page has to be told where it is. A container also breaks the IP binding: the audio is
+downloaded from the container's IP and signed for it, which is fine as long as the
+browser plays the bytes the container sent — and it does, because the container sends
+the bytes.
+
+---
+
+## What works offline
+
+| | Offline |
+| --- | --- |
+| The app shell, the player, the settings, the queue | Yes — the service worker has it |
+| Tracks you downloaded | Yes — they are on disk, in the server's offline store |
+| The track lists (YouTube Music, the labels) | No — they are fetched from the network |
+| Search | No |
+
+A downloaded track is a file in `.zuno-data/offline-audio-v1/`, named after the track's
+id. The server keeps them; the browser asks for them by id and the server serves them
+with the byte ranges the player needs.
+
+---
+
+## The audio engine
+
+Three engines exist, and the settings choose between them:
+
+| Engine | What it is | In the browser |
+| --- | --- | --- |
+| `rust` | The desktop's Rust engine — symphonia, cpal, rodio | Replaced by the Web Audio engine, and the default |
+| `iframe` | Google's own player in a hidden frame | Works, but it has no second deck |
+| `native` | An `<audio>` element | Works |
+
+The browser build starts on the Web Audio engine, and it has to. The label's tracks —
+the ones on Shemen and First Love — are not YouTube videos, so the IFrame player cannot
+play them at all, and the IFrame player has no second deck, which is what DJ Mode is
+made of. `iframe` stays selectable for anyone who would rather have Google's own player
+for the YouTube tracks.
+
+The web build's `rust` engine is a faithful port of the Rust one:
+
+- Two decks, a crossfader, a tempo fader, a keylock, a key shift.
+- Equal-power crossfade, the same curve the Rust engine uses.
+- The tempo and key controls produce the same numbers as the Rust engine's
+  `apply_speed`: the key is a pitch multiplier of `2^(semitones / 12)`, the tempo
+  decides how the time-stretching and the resampling divide the work, and the result is
+  clamped to the same limits.
+- A waveform, a tempo estimate and a Camelot key, computed in the browser.
+
+The one thing a browser cannot do is the Rust engine's split between the time-stretching
+stage and the resampling stage, because an `AudioBufferSourceNode` delivers one frame
+per output frame. The browser's mapping is therefore:
+
+| | Rust | Browser |
+| --- | --- | --- |
+| Source rate | — | the whole chain speed |
+| Worklet `stretch` | — | the time-stretching factor |
+| Worklet `resample` | — | the reciprocal of the time-stretching factor |
+| Final pitch | the resampling rate | the chain speed over the time-stretching factor |
+| Final speed | the chain speed | the chain speed |
+
+The result is the same in the cases that matter: with keylock on, the pitch stays and
+the tempo changes; with keylock off, the tempo changes and the pitch rides it.
+
+The time-stretching itself is a Web Audio worklet — a WSOLA with a Catmull-Rom
+resampler — in `src/bridge/dsp/wsolaWorklet.js`. If a browser refuses to load it (some
+older builds of Chrome never settle `addModule`), the deck falls back to playing
+without it: the timing stays right, the pitch rides the tempo like a turntable, and the
+app says so in the log.
+
+### What a track costs in memory
+
+The browser decodes a whole track before it plays it, the same way the desktop engine
+does, and a decoded track is four bytes per sample per channel. A twelve-minute stereo
+song at 48 kHz is about 275 megabytes of audio.
+
+So the cache of decoded tracks is bounded by bytes as well as by count — three tracks is
+a number, but 320 megabytes is what actually costs something. A long track is kept on its
+own; short ones share the space.
+
+---
+
+## Downloading
+
+The label's downloads are the slow part of the web build. Its throughput swings between
+70 kB/s and 1.3 MB/s on the same connection, so a seven-megabyte track can arrive in ten
+seconds or in two minutes, and nothing about it is under the app's control.
+
+Three things are done about that:
+
+- **The progress is reported.** The server watches the download and pushes the percentage
+  over the event stream; the player bar shows `Downloading… 42%` while it happens. The
+  offline store's own progress event has the same shape, so one code path serves both.
+
+- **A slow transfer is allowed to be slow.** The deadline is a *stall* deadline, not a
+  total one: the transfer is given up on only when no byte has arrived for a minute. A
+  download at 70 kB/s is working, and throwing it away would be the wrong call.
+
+- **A dead transfer is retried.** The slowness is per connection, so the second attempt to
+  a URL whose first attempt crawled is routinely the quick one.
+
+---
+
+## Tests
+
+```sh
+npm run check                    # the repo's own self-checks
+npm run typecheck                # the TypeScript
+npm run test:web                 # every browser test, with the server started for you
+
+node server/test-id3.mjs         # the ID3v2 repair
+node server/test-dsp.mjs         # the WSOLA worklet, in a real browser
+node server/test-decode.mjs FILE # decodeAudioData on a file, in a real browser
+node server/test-pwa.mjs         # the installable app, and the offline reload
+node server/test-signin-cleanup.mjs # the sign-in closes the browser it opened
+node server/test-download-progress.mjs # the download reports its progress
+node server/test-web-decode.mjs  # the browser fetches and decodes a real track
+node server/test-app.mjs         # the whole app, playing music, in a real browser
+```
+
+The last seven need the companion server running, and all seven drive a headless Chrome
+over the DevTools protocol. `npm run test:web` starts the server, runs them in turn and
+stops it again.
+
+The app test plays a fixed track, found by searching for it rather than by taking the
+first row of the label's live "most played" list — that list is ordered by how often a
+song has been played, so its first row moves, and the row it lands on decides how many
+megabytes the test has to download before it can assert anything.
