@@ -1,0 +1,25 @@
+{
+  "model": "claude-fable-5",
+  "base_url": "http://127.0.0.1:8082",
+  "cap_per_request": 8,
+  "image_count": 8,
+  "request_count": 1,
+  "batches": [
+    {
+      "index": 1,
+      "images": [
+        "m1-zen-exact.svg",
+        "m2-zen-vinyl.svg",
+        "m3-zen-z.svg",
+        "m4-bold-z.svg",
+        "m5-bold-vinyl.svg",
+        "m6-bold-plain.svg",
+        "m7-zen-tight.svg",
+        "m8-label-z.svg"
+      ],
+      "status": "failed: timed out",
+      "answer": "[batch failed: timed out]"
+    }
+  ],
+  "answer": "[batch failed: timed out]"
+}
