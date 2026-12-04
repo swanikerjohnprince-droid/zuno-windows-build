@@ -259,10 +259,34 @@ npm run web:deploy:nf
 `netlify.toml` already says how to build the bundle and where it goes, so connecting
 the repository to Netlify's own Git integration works without any further setting.
 
+#### A site made through the API asks visitors to log in
+
+A site created through the API comes up with Netlify's SSO login switched on. Every
+visitor then gets a login page instead of the app, and the address answers `401` with
+a script that redirects to `app.netlify.com/edge-access`.
+
+Turn it off on the site:
+
+```sh
+curl -X PUT "https://api.netlify.com/api/v1/sites/$NETLIFY_SITE_ID" \
+  -H "Authorization: Bearer $NETLIFY_AUTH_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"sso_login": false}'
+```
+
+It is a setting on the site, not on a deploy, so it stays off for every later deploy.
+
 Netlify's free tier is the weakest of the bunch: it is credit-based now, 300 credits a
 month, and bandwidth costs 20 credits a gigabyte — so about 15 GB a month before the
 site stops being free. For a bundle of a few hundred kilobytes that is plenty, but it
 is a metered plan where Cloudflare's is not.
+
+### Content types
+
+`public/_headers` tells Cloudflare Pages and Netlify to serve the manifest as
+`application/manifest+json` and the service worker with `no-cache`. A host that does
+not know the `.webmanifest` extension serves it as `application/octet-stream`, and
+while Chrome tolerates that, the install prompt is not offered as readily.
 
 ### Other hosts
 

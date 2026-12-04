@@ -1,0 +1,21 @@
+/*
+  Content types and cache headers for the static host.
+  Cloudflare Pages and Netlify both read this file from the root of the published
+  directory; other hosts ignore it.
+
+  The manifest has to be served as `application/manifest+json`. A host that does not
+  know the `.webmanifest` extension serves it as `application/octet-stream`, and
+  Chrome is quiet about it but the install prompt is not offered as readily.
+*/
+
+/manifest.webmanifest
+  Content-Type: application/manifest+json
+
+/*
+  The service worker must not be held by the browser's HTTP cache. A worker that
+  cannot be fetched fresh cannot update itself, and the app would keep serving an
+  old shell after a new release.
+*/
+
+/sw.js
+  Cache-Control: no-cache
