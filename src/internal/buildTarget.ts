@@ -16,3 +16,6 @@ export const BUILD_VERSION = "1.4.1";
 /** Where the releases live, and the API that says which one is the newest. */
 export const RELEASES_URL = "https://github.com/noFAYZ/zuno/releases/tag";
 export const RELEASES_API_URL = "https://api.github.com/repos/noFAYZ/zuno/releases/latest";
+
+/** Where the downloads are — every release, newest first. */
+export const RELEASES_PAGE_URL = "https://github.com/noFAYZ/zuno/releases";

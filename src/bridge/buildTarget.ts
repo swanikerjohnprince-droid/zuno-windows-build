@@ -20,3 +20,7 @@ export const BUILD_VERSION = "1.4.1";
 export const RELEASES_URL = "https://github.com/swanikerjohnprince-droid/zuno-windows-build/releases/tag";
 export const RELEASES_API_URL =
   "https://api.github.com/repos/swanikerjohnprince-droid/zuno-windows-build/releases/latest";
+
+/** Where the downloads are — every release, newest first. */
+export const RELEASES_PAGE_URL =
+  "https://github.com/swanikerjohnprince-droid/zuno-windows-build/releases";

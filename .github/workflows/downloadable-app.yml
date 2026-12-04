@@ -95,8 +95,9 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          tar -czf "${{ steps.built.outputs.file-name }}.tar.gz" -C release "${{ steps.built.outputs.file-name }}"
-          echo "packed ${{ steps.built.outputs.file-name }}.tar.gz"
+          tar -czf "release/${{ steps.built.outputs.file-name }}.tar.gz" -C release "${{ steps.built.outputs.file-name }}"
+          echo "packed release/${{ steps.built.outputs.file-name }}.tar.gz"
+          ls -la release/
 
       - uses: actions/upload-artifact@v4
         with:

@@ -68,6 +68,7 @@ import {
   type UpdateInfo,
   type UpdateInstallProgress,
 } from "../../internal/updateChecker";
+import { IS_WEB_BUILD, RELEASES_PAGE_URL } from "@/internal/buildTarget";
 import {
   clearCache,
   DEFAULT_CACHE_SIZE_GB,
@@ -1314,6 +1315,24 @@ export function SettingsPage({
               )}
               {updateStatus === "error" && (
                 <p className="text-sm text-destructive">{updateError}</p>
+              )}
+
+              {/* The web build can be put on a machine as a file. The desktop build is
+                  already that file, so it has nothing to offer here. */}
+              {IS_WEB_BUILD && (
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <span className={cn(SETTING_LABEL, "min-w-0 flex-1")}>
+                    <strong>Get the app</strong>
+                    <span>
+                      One file, with the server inside it. Nothing to install, nothing hosted.
+                    </span>
+                  </span>
+                  <ExternalLinkButton
+                    label="Open the downloads"
+                    url={RELEASES_PAGE_URL}
+                    className="px-4 py-2"
+                  />
+                </div>
               )}
 
               <div className="flex flex-wrap items-center justify-between gap-3">
