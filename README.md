@@ -118,6 +118,10 @@ On Arch and derivatives, install from the AUR instead:
 yay -S zuno     # or: paru -S zuno
 ```
 
+There is also a **one-file web app** in [this repository's releases](https://github.com/swanikerjohnprince-droid/zuno-windows-build/releases):
+the whole app and its server in one executable, with nothing to install and nothing
+hosted. See [In the browser](#in-the-browser) below.
+
 <br />
 
 ## In the browser
@@ -125,6 +129,29 @@ yay -S zuno     # or: paru -S zuno
 Zuno also runs as an installable web app. The player, the queues, the DJ decks, the
 downloads and the offline store all work in a browser; the desktop build is untouched and
 keeps its Rust engine.
+
+### Download it — one file, nothing to install
+
+The whole app — the web bundle, the service worker, the companion server — is built into
+a single executable. Download it, run it, and the app opens in your browser with the
+server already behind it.
+
+| | |
+| --- | --- |
+| Windows | `zuno-*-windows-x64.exe` from the [releases](https://github.com/swanikerjohnprince-droid/zuno-windows-build/releases) |
+| macOS | `zuno-*-macos-*.tar.gz` — unpack it, then right-click `zuno` and choose *Open* the first time |
+| Linux | `zuno-*-linux-*.tar.gz` — unpack it and run `./zuno` |
+
+There is nothing to install before it: no Node, no folder to copy, no address to type
+in. Nothing is hosted for it either — the server runs on your own machine, which is the
+only place it can, because the signed audio URLs are bound to the address that fetched
+them. Your session, your offline tracks and your settings are kept in your home folder,
+in `.zuno`.
+
+The browser will offer to install the app as one of its own — its own window, its own
+icon, and the same offline behaviour.
+
+### Or run it from the source
 
 ```bash
 npm install
@@ -282,6 +309,15 @@ The Tauri CLI ships in the project's dev dependencies — no global install need
 npm install
 npm run tauri dev
 npm run tauri build
+```
+
+The browser build has its own commands:
+
+```bash
+npm run web                # build the bundle and serve it
+npm run web:build          # build the bundle only
+npm run web:build-single   # build the app as one executable
+npm run test:web           # every browser test, with the server started for you
 ```
 
 ### Architecture

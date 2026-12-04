@@ -74,3 +74,7 @@ docs/zuno.PNG
 # for this machine. The CLI writes it on every deploy and it is specific to the
 # machine that wrote it.
 .netlify/
+
+# The one-file app, and the bits it is made of. They are built, not written.
+build/
+release/

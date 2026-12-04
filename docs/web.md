@@ -28,6 +28,11 @@ nothing.
 The frontend is an ordinary static bundle. The companion server is a single Node file
 with no dependencies at all: `node server/index.mjs`.
 
+Both of them can travel together. The whole thing — the bundle, the worker and the
+server — can be built into one executable, which is what the project's releases hold:
+a person downloads one file, runs it, and the app opens in their browser with the
+server already behind it. Nothing is hosted for that to work.
+
 ### Why a server is needed at all
 
 Three things in the app cannot happen in a browser:
@@ -120,6 +125,53 @@ time, which is how a single afternoon of trying to sign in filled the disk.
 
 ## Installing it as an app
 
+There are two ways to get the app, and they are the same app.
+
+### Downloading it — one file, nothing hosted
+
+The whole thing — the web bundle, the service worker, the companion server — is built
+into a single executable. A person downloads it from the project's releases, runs it,
+and the app opens in their browser at `127.0.0.1:8787`, with the server already behind
+it.
+
+Nothing is hosted for that to work, and nothing has to be installed: there is no Node
+to put on the machine, no folder to copy, and no address to type in. The server runs
+on the machine the app runs on, which is the only place it can — the signed audio URLs
+are bound to the address that fetched them, so a server somewhere else could not hand
+its own audio to this browser.
+
+The releases are at
+<https://github.com/swanikerjohnprince-droid/zuno-windows-build/releases>.
+
+| | |
+| --- | --- |
+| Windows | `zuno-*-windows-x64.exe` — about 90 MB. Windows may ask you to confirm the file is safe, because it is not signed |
+| macOS | `zuno-*-macos-*.tar.gz` — unpack it, then right-click `zuno` and choose *Open* the first time; it is not notarised |
+| Linux | `zuno-*-linux-*.tar.gz` — unpack it and run `./zuno` |
+
+The app's own state — the YouTube Music session, the tracks downloaded for offline
+play, the settings — is kept in the person's home folder, in `.zuno`, so it survives
+the app being moved or deleted.
+
+Because the page is served from `127.0.0.1`, it is a secure origin, and the browser
+offers to install it as an app of its own: a window with no address bar, its own icon
+in the taskbar or dock, and the same service worker doing its work offline. It is the
+web app, running on your own machine.
+
+To build it yourself:
+
+```sh
+npm run web:build
+npm run web:build-single
+```
+
+That writes `release/zuno-<version>-<platform>-<arch>`. The build is in
+`scripts/build-single-file.mjs`; it bundles the server into one file with esbuild,
+puts the web bundle inside it as assets, and attaches the whole thing to a copy of
+Node's own executable.
+
+### Hosting it — the page on someone else's server
+
 The web build is a PWA. Chrome and Edge offer "Install" in the address bar; Safari
 offers "Add to Dock" on the share sheet.
 
@@ -131,6 +183,10 @@ A hosted copy is deployed to Cloudflare Pages from this repository on every push
 There are two more, publishing the same bundle: GitHub Pages at
 <https://swanikerjohnprince-droid.github.io/zuno-windows-build/> and Netlify at
 <https://zuno-dj.netlify.app/>.
+
+A hosted page needs a companion server somewhere. It finds one on the machine it is
+running on, and there is one in the cloud as well — see
+[Running the server somewhere else](#running-the-server-somewhere-else).
 
 The service worker caches the app's shell — the page, the bundles and the icons — so the
 app opens with no network at all. What it deliberately does not cache is the companion

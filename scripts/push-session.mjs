@@ -14,17 +14,44 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 /*
- * Where this machine's server keeps its state. It is the same place the server looks,
- * so a `ZUNO_DATA_DIR` set here is the one it was set with when the session was made.
+ * Where this machine's session might be.
+ *
+ * There are two ways to run the app, and each keeps its state somewhere different:
+ *
+ *  - from a checkout, in `.zuno-data` beside the code
+ *  - from the one-file app, in `.zuno` in the home folder
+ *
+ * A `ZUNO_DATA_DIR` overrides both, and is looked at first.
  */
-const DATA_DIR = resolve(process.env.ZUNO_DATA_DIR ?? join(ROOT, ".zuno-data"));
-const ACCOUNTS_FILE = join(DATA_DIR, "accounts.json");
+const CANDIDATE_DIRS = [
+  process.env.ZUNO_DATA_DIR ? resolve(process.env.ZUNO_DATA_DIR) : null,
+  join(ROOT, ".zuno-data"),
+  join(homedir(), ".zuno"),
+].filter(Boolean);
+
+/** The accounts file, if there is one with a session in it. */
+function findSession() {
+  for (const dir of CANDIDATE_DIRS) {
+    const file = join(dir, "accounts.json");
+    if (!existsSync(file)) continue;
+    try {
+      const state = JSON.parse(readFileSync(file, "utf8"));
+      const accounts = Array.isArray(state.accounts) ? state.accounts : [];
+      const active = accounts.find((account) => account.slotId === state.activeSlotId) ?? accounts[0];
+      if (active?.cookie) return { cookie: active.cookie, from: dir };
+    } catch {
+      // A file that cannot be read is no use; try the next one.
+    }
+  }
+  return null;
+}
 
 /**
  * The cloud server.
@@ -47,19 +74,8 @@ if (!target) {
 /** The key, if the server asks for one. */
 const key = process.env.ZUNO_ACCESS_KEY ?? process.env.VITE_ZUNO_SERVER_KEY ?? "";
 
-if (!existsSync(ACCOUNTS_FILE)) {
-  console.error(
-    "There is no session on this machine yet. Sign in first:\n\n" +
-      "  npm run web:signin\n",
-  );
-  process.exit(1);
-}
-
-const state = JSON.parse(readFileSync(ACCOUNTS_FILE, "utf8"));
-const accounts = Array.isArray(state.accounts) ? state.accounts : [];
-const active = accounts.find((account) => account.slotId === state.activeSlotId) ?? accounts[0];
-
-if (!active?.cookie) {
+const session = findSession();
+if (!session) {
   console.error(
     "There is no signed-in session on this machine. Sign in first:\n\n" +
       "  npm run web:signin\n",
@@ -75,7 +91,7 @@ const response = await fetch(`${target}/__zuno/ipc`, {
   },
   body: JSON.stringify({
     cmd: "set_youtube_music_cookie",
-    args: { cookie: active.cookie },
+    args: { cookie: session.cookie },
   }),
 });
 
@@ -87,4 +103,5 @@ if (!response.ok) {
 }
 
 console.log(`The session was handed to ${target}.`);
+console.log(`It came from ${session.from}.`);
 console.log("It stays valid until Google decides otherwise; if it stops working, sign in again here and push it once more.");

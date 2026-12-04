@@ -24,7 +24,8 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createReadStream, existsSync, statSync, mkdirSync, readFileSync, writeFileSync, existsSync as exists, appendFileSync, unlinkSync, rmSync, readdirSync } from "node:fs";
 import { readdir, unlink, rename, readFile, writeFile } from "node:fs/promises";
 import { join, extname, dirname, resolve, basename } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { homedir } from "node:os";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import net from "node:net";
@@ -32,17 +33,69 @@ import { repairId3Tag } from "./id3.mjs";
 import { closeBrowserTree, removeDirectoryEventually } from "./browser.mjs";
 import { holdResponse, KEEPALIVE_MS } from "./keepalive.mjs";
 
-const HERE = dirname(fileURLToPath(import.meta.url));
+/**
+ * The web bundle, when it is inside this executable rather than beside it.
+ *
+ * A single-file build carries the whole app with it — the page, the worker, every
+ * asset — so there is no `dist/` folder to read from. Node's own single-file
+ * applications can carry assets, and this is how they are read.
+ *
+ * `process.getBuiltinModule` is used rather than an import so that the same file runs
+ * as a module and as the CommonJS script a single-file build needs.
+ */
+const SEA = (() => {
+  try {
+    const nodeSea = process.getBuiltinModule?.("node:sea");
+    return nodeSea?.isSea?.() ? nodeSea : null;
+  } catch {
+    return null;
+  }
+})();
+
+/*
+ * Where this file is.
+ *
+ * `import.meta.url` is the answer in a normal run. A single-file build has no file to
+ * point at — the whole server and the whole web bundle are inside one executable — so
+ * the answer there is the executable's own path. The optional chaining matters: the
+ * bundler that makes the single-file build has no `import.meta` to give.
+ */
+const SELF_PATH = SEA ? process.execPath : (process.argv[1] ?? process.execPath);
+const SELF = import.meta?.url ?? pathToFileURL(SELF_PATH).href;
+const HERE = dirname(fileURLToPath(SELF));
 const ROOT = resolve(HERE, "..");
 const DIST = join(ROOT, "dist");
+
+/**
+ * Reads a file that is inside this executable.
+ *
+ * Returns null when there is no such file, which is the same answer the filesystem
+ * gives for a path that is not there.
+ *
+ * Node hands the contents back as an `ArrayBuffer`, which is not something a response
+ * can be ended with, so it is wrapped.
+ */
+function readBundledAsset(name) {
+  if (!SEA) return null;
+  try {
+    const asset = SEA.getAsset(name);
+    return Buffer.isBuffer(asset) ? asset : Buffer.from(asset);
+  } catch {
+    return null;
+  }
+}
 
 /*
  * Where the server keeps its state.
  *
  * On a laptop this is a folder beside the code. On a host in the cloud it has to be
- * somewhere that survives a restart, so it can be pointed at a mounted volume.
+ * somewhere that survives a restart, so it can be pointed at a mounted volume. A
+ * single-file build has no folder of its own to put it in — it may well be sitting in
+ * a downloads folder, or somewhere it cannot write to — so it goes in the person's
+ * home directory instead.
  */
-const DATA_DIR = resolve(process.env.ZUNO_DATA_DIR ?? join(ROOT, ".zuno-data"));
+const DEFAULT_DATA_DIR = SEA ? join(homedir(), ".zuno") : join(ROOT, ".zuno-data");
+const DATA_DIR = resolve(process.env.ZUNO_DATA_DIR ?? DEFAULT_DATA_DIR);
 const OFFLINE_DIR = join(DATA_DIR, "offline-audio-v1");
 const LOG_DIR = join(DATA_DIR, "logs");
 const COOKIE_FILE = join(DATA_DIR, "accounts.json");
@@ -78,6 +131,17 @@ const PUBLIC_URL = (process.env.ZUNO_PUBLIC_URL ?? "").replace(/\/+$/, "");
  * true of the usual managed platforms and not true of a bare server.
  */
 const TRUST_PROXY = /^(1|true|yes)$/i.test(process.env.ZUNO_TRUST_PROXY ?? "");
+
+/**
+ * Whether to open the app in a browser once the server is up.
+ *
+ * The downloaded app does: it is a double-click, and the page appearing is the whole
+ * point. A server started in a terminal or by a service manager does not — unless it
+ * is told to.
+ */
+const OPEN_BROWSER = process.env.ZUNO_OPEN
+  ? /^(1|true|yes)$/i.test(process.env.ZUNO_OPEN)
+  : Boolean(SEA);
 
 /**
  * Whether this server has a screen.
@@ -1737,6 +1801,12 @@ function decodeMediaKey(url) {
   return decodeURIComponent(url.slice(index + marker.length));
 }
 
+/**
+ * Serves a file from the web bundle.
+ *
+ * The bundle is either a folder on disk or, in a single-file build, a set of files
+ * inside the executable. Both are answered the same way.
+ */
 function serveStatic(request, response, pathname) {
   let relative = pathname === "/" ? "/index.html" : pathname;
   if (relative.endsWith("/")) relative += "index.html";
@@ -1747,6 +1817,12 @@ function serveStatic(request, response, pathname) {
     response.writeHead(403).end("forbidden");
     return;
   }
+
+  if (SEA) {
+    serveBundledAsset(response, relative);
+    return;
+  }
+
   if (!existsSync(path) || statSync(path).isDirectory()) {
     // SPA fallback: unknown paths are client-side routes.
     const fallback = join(DIST, "index.html");
@@ -1765,6 +1841,35 @@ function serveStatic(request, response, pathname) {
     "cache-control": staticCacheControl(relative),
   });
   createReadStream(path).pipe(response);
+}
+
+/**
+ * Serves a file that is inside the executable.
+ *
+ * The bundle in a single-file build is a handful of files — the page, the worker, the
+ * manifest, the icons and the hashed assets — so they are read into memory. The
+ * largest is well under a megabyte.
+ */
+function serveBundledAsset(response, relative) {
+  const asset = readBundledAsset(`dist${relative}`);
+  if (asset) {
+    const ext = extname(relative).toLowerCase();
+    response.writeHead(200, {
+      "content-type": MIME_BY_EXT[ext] ?? "application/octet-stream",
+      "cache-control": staticCacheControl(relative),
+    });
+    response.end(asset);
+    return;
+  }
+
+  // SPA fallback: unknown paths are client-side routes.
+  const fallback = readBundledAsset("dist/index.html");
+  if (!fallback) {
+    response.writeHead(404).end("not found");
+    return;
+  }
+  response.writeHead(200, { "content-type": MIME_BY_EXT[".html"] });
+  response.end(fallback);
 }
 
 /**
@@ -1960,7 +2065,19 @@ const server = createServer(async (request, response) => {
 
     serveStatic(request, response, pathname);
   } catch (error) {
-    response.writeHead(500).end(`server error: ${error?.message ?? error}`);
+    /*
+     * One failed request must not take the server down.
+     *
+     * The answer may already have been started — the page's headers, say — and writing
+     * a second set of them is itself an error, which is how a server ends up dying on
+     * a request it could have shrugged off.
+     */
+    console.error(`[zuno] ${request.method} ${pathname} failed:`, error);
+    if (response.headersSent) {
+      response.end();
+    } else {
+      response.writeHead(500).end(`server error: ${error?.message ?? error}`);
+    }
   }
 });
 
@@ -1976,13 +2093,46 @@ try {
 }
 sweepStaleLoginProfiles();
 
+/**
+ * Opens a web page in the person's browser.
+ *
+ * Used by the downloaded app: it starts the server and puts the page in front of
+ * whoever double-clicked it, so there is nothing else to do.
+ */
+function openInBrowser(url) {
+  try {
+    if (process.platform === "win32") {
+      // `start` is a command built into the shell, not a program of its own.
+      spawn("cmd", ["/c", "start", "", url], { detached: true, stdio: "ignore" }).unref();
+    } else if (process.platform === "darwin") {
+      spawn("open", [url], { detached: true, stdio: "ignore" }).unref();
+    } else {
+      spawn("xdg-open", [url], { detached: true, stdio: "ignore" }).unref();
+    }
+  } catch {
+    // Opening the browser is a convenience, not a requirement.
+  }
+}
+
 server.listen(PORT, HOST, () => {
   console.log(`[zuno] companion server on http://${HOST}:${PORT}`);
-  console.log(`[zuno] serving ${DIST}`);
+  console.log(`[zuno] serving ${SEA ? "the app inside this file" : DIST}`);
   console.log(`[zuno] signed in: ${jar.cookie ? "yes" : "no"}`);
   console.log(`[zuno] data: ${DATA_DIR}`);
   console.log(`[zuno] access key: ${ACCESS_KEY ? "required" : "not required"}`);
   if (PUBLIC_URL) console.log(`[zuno] public address: ${PUBLIC_URL}`);
+
+  /*
+   * The downloaded app opens its own page.
+   *
+   * The address has to be one the browser will accept: `0.0.0.0` is not an address
+   * anybody types, so the loopback address is used instead.
+   */
+  if (OPEN_BROWSER) {
+    const address = `http://127.0.0.1:${PORT}`;
+    console.log(`[zuno] opening ${address}`);
+    openInBrowser(address);
+  }
 });
 
 /**
@@ -2021,3 +2171,21 @@ function shutdown(signal) {
 
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 process.on("SIGINT", () => shutdown("SIGINT"));
+
+/**
+ * The port was not free.
+ *
+ * This is what a second copy of the downloaded app looks like: the first one is still
+ * running. Saying so plainly is better than a stack trace.
+ */
+server.on("error", (error) => {
+  if (error?.code === "EADDRINUSE") {
+    console.error(
+      `[zuno] something is already using port ${PORT}. `
+        + "Close it and try again, or set ZUNO_PORT to another port.",
+    );
+    process.exit(1);
+  }
+  console.error(`[zuno] the server could not start:`, error);
+  process.exit(1);
+});

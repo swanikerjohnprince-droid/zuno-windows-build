@@ -21,6 +21,7 @@
     "web:deploy:cf": "npm run web:build && npx --yes wrangler@4 pages deploy dist --project-name=zuno-dj --branch=main",
     "web:deploy:nf": "npm run web:build && npx --yes netlify-cli@latest deploy --dir=dist --prod",
     "web:deploy:render": "node scripts/deploy-render.mjs",
+    "web:build-single": "node scripts/build-single-file.mjs",
     "web:signin": "node scripts/signin.mjs",
     "web:push-session": "node scripts/push-session.mjs",
     "test:web": "node scripts/run-web-tests.mjs"
@@ -48,6 +49,7 @@
     "@types/react": "^19.1.8",
     "@types/react-dom": "^19.1.6",
     "@vitejs/plugin-react": "^4.6.0",
+    "postject": "^1.0.0-alpha.6",
     "tailwindcss": "^4.3.3",
     "typescript": "~5.8.3",
     "vite": "^7.0.4"

@@ -1,0 +1,155 @@
+name: Build the downloadable app
+
+# The app as one file.
+#
+# Everything — the web bundle, the service worker, the companion server — ends up as a
+# single executable. A person downloads it from the project's releases, runs it, and
+# the app opens in their browser at 127.0.0.1:8787 with the server already behind it.
+#
+# Nothing is hosted for that to work. The server runs on the machine the app runs on,
+# which is the only place it can: the signed audio URLs are bound to the address that
+# fetched them.
+#
+# A tag makes a release. Pushing a tag of the same name as the version in package.json
+# is what starts it.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One build at a time. A newer tag cancels the run that is still going.
+concurrency:
+  group: downloadable-app
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.platform }}-${{ matrix.arch }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows
+            arch: x64
+          - os: macos-13
+            platform: macos
+            arch: x64
+          - os: macos-latest
+            platform: macos
+            arch: arm64
+          - os: ubuntu-latest
+            platform: linux
+            arch: x64
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          # Node 22 is the current LTS and the version the server is written for.
+          node-version: 22
+          cache: npm
+
+      - run: npm install --no-audit --no-fund
+
+      # The web bundle goes inside the executable, so it is built first.
+      - run: npm run web:build
+
+      - run: npm run web:build-single
+
+      # A binary downloaded on its own loses its permission to run. An archive keeps it.
+      - name: Pack it
+        if: runner.os != 'Windows'
+        run: tar -czf "zuno-${{ matrix.platform }}-${{ matrix.arch }}.tar.gz" -C release "zuno-"*
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zuno-${{ matrix.platform }}-${{ matrix.arch }}
+          path: |
+            release/zuno-*
+            zuno-${{ matrix.platform }}-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+
+  release:
+    name: Make the release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Check the tag and the version agree
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version=$(node -p "require('./package.json').version")
+          tag="${GITHUB_REF#refs/tags/v}"
+          if [ "$version" != "$tag" ]; then
+            echo "::error::the tag is $tag but package.json says $version"
+            exit 1
+          fi
+
+      - name: List what is going in
+        run: ls -la artifacts/*/
+
+      - name: Make the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*/*
+          name: Zuno ${{ github.ref_name }}
+          body: |
+            The Zuno app, as one file.
+
+            Download it, run it, and the app opens in your browser. The server is
+            inside the file — there is nothing else to install, and nothing is hosted
+            for it to work.
+
+            | | |
+            | --- | --- |
+            | Windows | `zuno-*-windows-x64.exe` — right-click, *Run as administrator* is not needed; Windows may ask you to confirm the file is safe, because it is not signed |
+            | macOS | `zuno-*-macos-*.tar.gz` — unpack it, then right-click `zuno` and choose *Open* the first time; it is not notarised |
+            | Linux | `zuno-*-linux-*.tar.gz` — unpack it and run `./zuno` |
+
+            The app and the server both run on your own machine. Your YouTube Music
+            session, your offline tracks and your settings are kept in your home
+            folder, in `.zuno`.
+
+  # A build that is not a release is still worth having — it is how a change is checked
+  # before it is tagged.
+  check:
+    name: The app in one file works
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: zuno-linux-x64
+          path: artifacts
+
+      - name: Unpack it
+        run: tar -xzf artifacts/*.tar.gz -C artifacts
+
+      - name: It serves the whole app
+        run: |
+          chmod +x artifacts/zuno-*
+          ZUNO_PORT=8799 artifacts/zuno-* &
+          for _ in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8799/__zuno/health > /dev/null; then break; fi
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:8799/ | grep -q 'assets/main-'
+          curl -sf http://127.0.0.1:8799/sw.js | grep -qi precache
+          curl -sf http://127.0.0.1:8799/manifest.webmanifest | grep -q 'Zuno'
+          echo "the one-file app serves the app, the worker and the manifest"
