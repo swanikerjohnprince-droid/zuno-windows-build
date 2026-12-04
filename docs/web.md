@@ -318,6 +318,36 @@ finds it by itself in the common case — it tries the same origin, then
 
 The query parameter is remembered, so it only has to be typed once.
 
+### Saying it at build time
+
+For a published app there is a better answer than asking the person: tell the bundle
+where its server is, when it is built.
+
+```sh
+VITE_ZUNO_SERVER_URL=https://zuno.example.com npm run web:build
+```
+
+The built app then knows its backend with no setting at all, which is what "install
+the web app and the server comes with it" means in practice — the installed copy has
+an address baked into it.
+
+The order of preference is: a `ZUNO_SERVER` global, then the `?server=` parameter, then
+the remembered answer, and only then the build-time default. So a person who runs
+their own server can still point the app at it, and the app keeps that answer across
+launches.
+
+If the server asks for an access key, the key goes in with it:
+
+```sh
+VITE_ZUNO_SERVER_URL=https://zuno.example.com \
+VITE_ZUNO_SERVER_KEY=your-key \
+npm run web:build
+```
+
+A key in the bundle is not a secret in the strict sense — anybody can read it. It stops
+a stranger who finds the address from using the server, not somebody who reads the
+bundle.
+
 ### A note on `https` and `http`
 
 A page served over `https` may not fetch an `http` address — with one exception:
@@ -387,15 +417,15 @@ WantedBy=multi-user.target
 
 ### In a container
 
-```dockerfile
-FROM node:20-alpine
-WORKDIR /app
-COPY server ./server
-COPY dist ./dist
-ENV ZUNO_HOST=0.0.0.0
-EXPOSE 8787
-CMD ["node", "server/index.mjs"]
+There is a `Dockerfile` in the repository. It builds the web bundle and runs the
+server, and it needs no dependencies of its own:
+
+```sh
+docker build -t zuno .
+docker run -p 8787:8787 -v zuno-data:/data zuno
 ```
+
+There is a `docker-compose.yml` beside it, with the environment spelled out.
 
 The container's address is not `127.0.0.1` from the browser's point of view, so the
 page has to be told where it is. A container also breaks the IP binding: the audio is
@@ -407,26 +437,142 @@ the bytes.
 
 Because the server downloads the audio and serves the bytes back itself, it does not
 have to be on the same machine as the browser. It can live on a free cloud host, with
-`ZUNO_HOST=0.0.0.0`, a persistent volume mounted over `.zuno-data/`, and the frontend
-pointed at it with `?server=https://your-host`.
+`ZUNO_HOST=0.0.0.0` and a persistent volume mounted over the data folder.
 
-Free tiers that will run it: Render's Hobby plan (a free web service, 512 MB of RAM
-and 5 GB of traffic a month), Koyeb's free web service, and Oracle Cloud's Always Free
-tier, which is a small VM with a lot of traffic and a disk that persists.
+The server can serve the app as well as the API — it already serves `dist/` — so one
+address can be both the page and its backend. That is the simplest arrangement: no
+CORS, no local-network permission prompt, and the installed app points at the address
+it was installed from.
 
-What it costs you, and it is not nothing:
+#### The settings it takes
+
+| Variable | What it does | On a laptop | In the cloud |
+| --- | --- | --- | --- |
+| `ZUNO_HOST` | The address it listens on | `127.0.0.1` | `0.0.0.0` |
+| `ZUNO_PORT` | The port | `8787` | `8787` |
+| `ZUNO_DATA_DIR` | Where the session, the offline store and the logs live | `.zuno-data` | `/data` |
+| `ZUNO_ACCESS_KEY` | The key a caller has to present | unset — nobody else can reach it | set — required |
+| `ZUNO_PUBLIC_URL` | The address the browser reaches it at | unset | `https://zuno.example.com` |
+| `ZUNO_TRUST_PROXY` | Believe `x-forwarded-*` | unset | `1` behind a managed proxy |
+| `ZUNO_HEADLESS` | "There is no screen here" | unset | `1` |
+
+`ZUNO_PUBLIC_URL` is what the server hands the browser as the address of the audio it
+has downloaded. Without it the server works it out from the request's own `Host` header,
+which is right behind most proxies and wrong behind some.
+
+#### The access key
+
+A server on the internet has to ask for a key. It holds a YouTube session, a Discord
+socket and a Last.fm session, and it will fetch and stream anything it is asked to.
+Without a key, that is an open proxy on somebody else's bill.
+
+With `ZUNO_ACCESS_KEY` set:
+
+- Every request under `/__zuno/` must carry the key in the `x-zuno-key` header.
+- The event stream is the exception — an `EventSource` cannot send a header of its own,
+  so the key goes in the query string there: `/__zuno/events?key=…`.
+- The health check answers without a key, because a platform's uptime check has nowhere
+  to put one — but it says less when the caller has no key.
+- The page, the bundle and the icons are open. A key in the page's own address would be
+  in the way for everybody, including the owner.
+
+The app sends the key by itself when the bundle was built with
+`VITE_ZUNO_SERVER_KEY`.
+
+#### Signing in
+
+Sign-in wants a visible browser: the server opens a real Chrome window and waits five
+minutes for somebody to sign in. There is nobody to click it on a cloud host, so the
+server says so plainly rather than failing obscurely.
+
+The way round it is to sign in on a machine that has a screen and hand the session
+over:
+
+```sh
+npm run web:signin          # on your own machine — a browser window opens
+npm run web:push-session    # copies the session to the cloud server
+```
+
+The cookie is read from the local server's own state file and sent straight over the
+wire; it is never printed. The cloud server stores it in its own data folder like any
+other account.
+
+#### Discord's presence
+
+Discord RPC talks to a local Discord client over a socket. It only works when the
+server is on the same machine as Discord — which is to say, it does not work on a cloud
+host at all. Last.fm works from anywhere, because it is an ordinary HTTP call.
+
+#### Where to put it
+
+| Host | What you get | The catch |
+| --- | --- | --- |
+| **Oracle Cloud Always Free** | A small VM that never sleeps, with a disk that persists and 10 TB of traffic a month | Signing up wants a card, and the VM has to be made by hand the first time |
+| **Render Hobby** | The easiest: connect the repository and it deploys | It sleeps after fifteen minutes idle, the disk is wiped on every deploy, and 5 GB of traffic a month |
+| **Koyeb** | The same shape as Render | Its free tier has gone |
+| **Cloudflare Pages, Netlify, GitHub Pages** | They are static hosts — they cannot run the server | Use them for the page only, and point the page at the server |
+
+The datacentre address is worth thinking about: YouTube is more likely to draw its bot
+checks against an address that belongs to a datacentre than against a home connection.
+It is not a certainty, and it is not a reason not to try, but it is a reason to keep
+the local server as the one you use day to day.
+
+#### Setting up a machine you have a shell on
+
+`deploy/setup.sh` does the whole of it on a fresh Ubuntu machine — Node 22, the app in
+`/opt/zuno`, the web bundle built, the server under systemd, and a certificate with
+Certbot if the address has a name pointing at it:
+
+```sh
+ssh ubuntu@your-host 'git clone https://github.com/swanikerjohnprince-droid/zuno-windows-build.git /tmp/zuno && bash /tmp/zuno/deploy/setup.sh'
+```
+
+The two things it cannot choose are the key and the address; they are set in
+`/etc/zuno.env`, which `deploy/zuno.env.example` is the template for.
+
+#### Doing it with Docker
+
+The image in the repository builds the bundle and runs the server:
+
+```sh
+docker build -t zuno .
+docker run -p 8787:8787 \
+  -e ZUNO_ACCESS_KEY=your-key \
+  -e ZUNO_PUBLIC_URL=https://zuno.example.com \
+  -v zuno-data:/data \
+  zuno
+```
+
+There is a `docker-compose.yml` and a `render.yaml` as well, for the two hosts that
+read them.
+
+#### On Render, in one command
+
+Render's free plan is a real server on the internet for no money. Give it an API key
+from Account Settings, and the rest is one command:
+
+```sh
+RENDER_API_KEY=your-key npm run web:deploy:render
+```
+
+It creates the service if it is not there yet, sets the environment, starts a deploy
+and prints the address and the access key. The key can be given beforehand with
+`ZUNO_ACCESS_KEY`, so the same key is used every time.
+
+Remember what the free plan means: the service sleeps after fifteen minutes idle, the
+disk is wiped on every deploy, and there are 5 GB of traffic a month.
+
+#### What it costs you, and it is not nothing
 
 - **The music goes through the host.** Every track is downloaded there and sent on, so
   the host's traffic quota is the limit. Render's 5 GB is roughly an hour of music.
 - **The offline store is the host's disk.** A free tier usually wipes that on every
   deploy and every restart, so downloaded tracks vanish. It needs a volume that
-  survives, which usually means the paid tier.
-- **Sign-in wants a visible browser.** The server opens a real Chrome window and waits
-  five minutes for someone to sign in. There is nobody to click it on a cloud host.
-- **Discord's presence wants the Discord client.** It talks to a local socket, so it
-  only works when the server is on the same machine as Discord.
-- **A datacentre IP is more likely to draw YouTube's bot checks** than a home
-  connection.
+  survives, which usually means the paid tier — or Oracle, whose Always Free VM has a
+  real disk.
+- **Sign-in wants a visible browser**, as above.
+- **Discord's presence wants the Discord client.**
+- **A datacentre IP is more likely to draw YouTube's bot checks.**
 
 So the local server is still the better answer for a personal DJ app: it costs nothing,
 it has no quota, the offline store survives a restart, and both sign-in and Discord
@@ -566,6 +712,7 @@ node server/test-id3.mjs         # the ID3v2 repair
 node server/test-dsp.mjs         # the WSOLA worklet, in a real browser
 node server/test-decode.mjs FILE # decodeAudioData on a file, in a real browser
 node server/test-ipc-keepalive.mjs # a long answer still arrives
+node server/test-access-key.mjs  # the key guards the server
 node server/test-pwa.mjs         # the installable app, and the offline reload
 node server/test-signin-cleanup.mjs # the sign-in closes the browser it opened
 node server/test-offline-store.mjs # the offline store's file naming
@@ -578,8 +725,9 @@ Eight of them need the companion server running, and six of those drive a headle
 Chrome over the DevTools protocol. `npm run test:web` starts the server, runs them in
 turn and stops it again.
 
-Two of them need nothing at all: the ID3 repair and the long-answer test both run on
-their own.
+Three of them need nothing at all: the ID3 repair and the long-answer test both run on
+their own, and the access-key test starts a second server of its own, with a key and a
+throwaway data folder.
 
 The app test plays a fixed track, found by searching for it rather than by taking the
 first row of the label's live "most played" list — that list is ordered by how often a

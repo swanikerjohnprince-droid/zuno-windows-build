@@ -1,0 +1,35 @@
+# Render blueprint for the companion server.
+#
+# Render reads this when the repository is connected, and sets the service up. The
+# Hobby plan is free: a 512 MB instance and 5 GB of bandwidth a month.
+#
+# Two things are worth knowing before using it:
+#
+#  - **It sleeps.** A free service with no traffic for fifteen minutes is stopped, and
+#    the next request has to wake it. That takes about a minute. For an app that is
+#    used every day it is a nuisance; for one that is opened occasionally it is fine.
+#
+#  - **The disk is wiped on every deploy.** The YouTube session and the offline store
+#    live on the disk, and a free service has no disk that survives. Sign in again
+#    after a deploy, or use a host with a real disk.
+#
+# For a server that stays up and keeps its state, Oracle Cloud Always Free is the
+# better answer — see `docs/web.md`.
+
+services:
+  - type: web
+    name: zuno
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free
+    region: oregon
+    healthCheckPath: /__zuno/health
+    # The server needs a key, because it is on the internet. Render reads the value
+    # from the service's environment — set it in the dashboard under Environment.
+    envVars:
+      - key: ZUNO_ACCESS_KEY
+        sync: false
+      - key: ZUNO_PUBLIC_URL
+        sync: false
+      - key: ZUNO_TRUST_PROXY
+        value: "1"

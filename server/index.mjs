@@ -20,6 +20,7 @@
  */
 
 import { createServer } from "node:http";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createReadStream, existsSync, statSync, mkdirSync, readFileSync, writeFileSync, existsSync as exists, appendFileSync, unlinkSync, rmSync, readdirSync } from "node:fs";
 import { readdir, unlink, rename, readFile, writeFile } from "node:fs/promises";
 import { join, extname, dirname, resolve, basename } from "node:path";
@@ -34,12 +35,59 @@ import { holdResponse, KEEPALIVE_MS } from "./keepalive.mjs";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, "..");
 const DIST = join(ROOT, "dist");
-const DATA_DIR = join(ROOT, ".zuno-data");
+
+/*
+ * Where the server keeps its state.
+ *
+ * On a laptop this is a folder beside the code. On a host in the cloud it has to be
+ * somewhere that survives a restart, so it can be pointed at a mounted volume.
+ */
+const DATA_DIR = resolve(process.env.ZUNO_DATA_DIR ?? join(ROOT, ".zuno-data"));
 const OFFLINE_DIR = join(DATA_DIR, "offline-audio-v1");
 const LOG_DIR = join(DATA_DIR, "logs");
 const COOKIE_FILE = join(DATA_DIR, "accounts.json");
 const PORT = Number(process.env.ZUNO_PORT ?? 8787);
 const HOST = process.env.ZUNO_HOST ?? "127.0.0.1";
+
+/**
+ * The key a caller has to present.
+ *
+ * On a laptop the server listens on the loopback address and nothing else can reach
+ * it, so no key is needed and none is set. On a public address every request has to
+ * carry one, because the server holds a YouTube session, a Discord socket and a
+ * Last.fm session, and it will fetch and stream anything it is asked to.
+ *
+ * The key is in the app's bundle, so it stops drive-by abuse rather than a determined
+ * attacker. It is still much better than nothing.
+ */
+const ACCESS_KEY = process.env.ZUNO_ACCESS_KEY ?? "";
+
+/**
+ * The address the server is reached at, when it cannot work it out from the request.
+ *
+ * Behind a proxy the request's own `Host` header is usually right, but not always — a
+ * platform may route through an internal name. Setting this makes the answer certain.
+ */
+const PUBLIC_URL = (process.env.ZUNO_PUBLIC_URL ?? "").replace(/\/+$/, "");
+
+/**
+ * Whether to believe `x-forwarded-proto` and `x-forwarded-host`.
+ *
+ * A proxy in front of the server adds them; a client could add them too. It is only
+ * safe when something in front is guaranteed to strip what a client sent, which is
+ * true of the usual managed platforms and not true of a bare server.
+ */
+const TRUST_PROXY = /^(1|true|yes)$/i.test(process.env.ZUNO_TRUST_PROXY ?? "");
+
+/**
+ * Whether this server has a screen.
+ *
+ * A server in the cloud does not, and cannot open a browser for someone to sign in in.
+ * It is worth knowing, so the sign-in can say what to do instead of failing obscurely.
+ */
+const HEADLESS =
+  /^(1|true|yes)$/i.test(process.env.ZUNO_HEADLESS ?? "") ||
+  (process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY);
 
 /** Chrome UA. YouTube serves different responses to obviously-scripted clients. */
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -767,7 +815,9 @@ async function signInYoutubeMusic({ timeoutMs = 300_000 } = {}) {
   const chrome = findChromeExecutable();
   if (!chrome) {
     throw new Error(
-      "No Chrome or Edge found. Set ZUNO_CHROME to a Chrome/Edge executable, or sign in with a browser profile that already has a YouTube Music session.",
+      HEADLESS
+        ? "This server has no screen, so it cannot open a browser for you to sign in in. Sign in on a machine that has one and hand the session over with `npm run web:push-session`."
+        : "No Chrome or Edge found. Set ZUNO_CHROME to a Chrome/Edge executable, or sign in with a browser profile that already has a YouTube Music session.",
     );
   }
 
@@ -918,6 +968,33 @@ const handlers = {
 
   async load_youtube_music_cookie() {
     return jar.cookie;
+  },
+
+  /**
+   * Takes a session cookie that was obtained elsewhere.
+   *
+   * A server in the cloud cannot open a browser for the person to sign in in — there
+   * is no screen. So the session is signed in on a machine that has one, and handed
+   * over: `npm run web:push-session` reads the local server's cookie and sends it
+   * here.
+   */
+  async set_youtube_music_cookie({ cookie } = {}) {
+    if (typeof cookie !== "string" || !cookie.trim()) throw new Error("no cookie was given");
+    const value = cookie.trim();
+    const identity = cookieAccountIdentity(value);
+
+    const existing = jar.accounts.find((a) => a.identity === identity);
+    if (existing) {
+      existing.cookie = value;
+      jar.activeSlotId = existing.slotId;
+    } else {
+      const slotId = createHash("sha256").update(`${identity}:${Date.now()}`).digest("hex").slice(0, 32);
+      jar.accounts.push({ slotId, identity, cookie: value, addedAtMs: Date.now() });
+      jar.activeSlotId = slotId;
+    }
+    jar.cookie = value;
+    saveAccounts();
+    return { cookie: value, accountChanged: Boolean(identity), slotId: jar.activeSlotId };
   },
 
   async sign_in_youtube_music({ timeoutMs } = {}) {
@@ -1552,15 +1629,101 @@ setInterval(() => {
 // HTTP server
 // ---------------------------------------------------------------------------
 
-let base = "";
+/**
+ * The address the server is reached at, for the request being handled.
+ *
+ * The media endpoints hand the browser a URL it has to be able to fetch, and that URL
+ * has to be the one the browser is already talking to — not the address the server
+ * bound to. On a laptop those are the same. Behind a cloud host's proxy they are not:
+ * the server binds `0.0.0.0:8787` and is reached at `https://the-app.example.com`.
+ *
+ * The request's own context is carried through the async call with
+ * `AsyncLocalStorage`, because a command may await for minutes and another request may
+ * arrive in the meantime; a plain variable would be the wrong answer half the time.
+ */
+const requestContext = new AsyncLocalStorage();
+
+/** The base URL for the request in hand. */
 function baseUrl() {
-  return base || `http://${HOST}:${PORT}`;
+  const fromRequest = requestContext.getStore()?.base;
+  if (fromRequest) return fromRequest;
+  if (PUBLIC_URL) return PUBLIC_URL;
+  return `http://${HOST}:${PORT}`;
+}
+
+/** The base URL the browser used to reach this request. */
+function baseForRequest(request) {
+  if (PUBLIC_URL) return PUBLIC_URL;
+
+  const headers = request.headers;
+  let host = headers.host ?? "";
+  let protocol = "http";
+
+  if (TRUST_PROXY) {
+    const forwardedHost = String(headers["x-forwarded-host"] ?? "").split(",")[0].trim();
+    if (forwardedHost) host = forwardedHost;
+    const forwardedProto = String(headers["x-forwarded-proto"] ?? "").split(",")[0].trim();
+    if (forwardedProto) protocol = forwardedProto;
+  }
+
+  if (!host) host = `${HOST}:${PORT}`;
+  return `${protocol}://${host}`;
+}
+
+/**
+ * Whether the caller may use the server.
+ *
+ * With no key set the server trusts everybody, which is right when it is only
+ * reachable from the loopback address and wrong the moment it is on the internet.
+ */
+function accessAllowed(request, url) {
+  if (!ACCESS_KEY) return true;
+
+  const header = request.headers["x-zuno-key"];
+  if (typeof header === "string" && header.length > 0) {
+    // A timing-safe compare, so a wrong key cannot be guessed a byte at a time.
+    if (header.length === ACCESS_KEY.length) {
+      let difference = 0;
+      for (let index = 0; index < header.length; index += 1) {
+        difference |= header.charCodeAt(index) ^ ACCESS_KEY.charCodeAt(index);
+      }
+      if (difference === 0) return true;
+    }
+    return false;
+  }
+
+  /*
+   * The event stream is an `EventSource`, which cannot send a header of its own, so
+   * the key may be given in the query string there. It is the one endpoint where that
+   * is allowed.
+   */
+  if (url.pathname === "/__zuno/events") {
+    return url.searchParams.get("key") === ACCESS_KEY;
+  }
+  return false;
 }
 
 function readBody(request) {
+  /*
+   * A cap, because the server is reachable from the internet.
+   *
+   * The arguments are small — a URL, a track id, a header map — so a megabyte is
+   * generous. Without a cap, one request could ask the server to hold as much memory
+   * as it likes.
+   */
+  const limit = 1024 * 1024;
   return new Promise((resolvePromise, reject) => {
     const chunks = [];
-    request.on("data", (chunk) => chunks.push(chunk));
+    let size = 0;
+    request.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > limit) {
+        reject(new Error("the request body is too large"));
+        request.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
     request.on("end", () => resolvePromise(Buffer.concat(chunks)));
     request.on("error", reject);
   });
@@ -1645,7 +1808,12 @@ const server = createServer(async (request, response) => {
    * and `Range` is not one of the headers a browser may send without asking.
    */
   response.setHeader("access-control-allow-origin", request.headers.origin ?? "*");
-  response.setHeader("access-control-allow-headers", "content-type, authorization, range, accept");
+  // `x-zuno-key` is the header a server on the internet asks for, and the browser
+  // checks this list before it sends it.
+  response.setHeader(
+    "access-control-allow-headers",
+    "content-type, authorization, range, accept, x-zuno-key",
+  );
   response.setHeader("access-control-allow-methods", "GET, POST, PUT, OPTIONS, DELETE");
   response.setHeader(
     "access-control-expose-headers",
@@ -1655,6 +1823,27 @@ const server = createServer(async (request, response) => {
   response.setHeader("vary", "origin");
   if (request.method === "OPTIONS") {
     response.writeHead(204).end();
+    return;
+  }
+
+  /*
+   * The key.
+   *
+   * The static bundle is served to anybody who asks — it is a web page, and a key in
+   * its URL would only be in the way. Everything under `/__zuno/` is the server
+   * itself, and that is what the key guards.
+   *
+   * The health check is the one exception: a platform's uptime check has nowhere to
+   * put a key, and a server that cannot be probed cannot be restarted by its host.
+   * It says less when the caller has no key, which is handled where it is answered.
+   */
+  if (
+    pathname.startsWith("/__zuno/") &&
+    pathname !== "/__zuno/health" &&
+    !accessAllowed(request, url)
+  ) {
+    response.writeHead(401, { "content-type": "application/json" });
+    response.end(JSON.stringify({ error: "this server needs an access key" }));
     return;
   }
 
@@ -1679,7 +1868,11 @@ const server = createServer(async (request, response) => {
       response.on("close", () => held.abandon());
 
       try {
-        const result = await handler(args ?? {});
+        // The command runs with this request's context, so a URL it hands back is the
+        // address the browser is already using.
+        const result = await requestContext.run({ base: baseForRequest(request) }, () =>
+          handler(args ?? {}),
+        );
         held.finish(200, { result: result ?? null });
       } catch (error) {
         held.finish(500, { error: error?.message ?? String(error) });
@@ -1743,16 +1936,25 @@ const server = createServer(async (request, response) => {
 
     if (pathname === "/__zuno/health") {
       response.writeHead(200, { "content-type": "application/json" });
-      response.end(JSON.stringify({
-        ok: true,
-        // An actual Google sign-in, not merely "the jar holds some cookie" — anonymous
-        // InnerTube responses set PREF and VISITOR_INFO cookies, so a non-empty jar
-        // does not mean the user is signed in.
-        signedIn: hasAuthCookie(jar.cookie ?? ""),
-        hasCookie: Boolean(jar.cookie),
-        mediaItems: mediaItems.size,
-        offline: await offlineStats(),
-      }));
+      /*
+       * The health check has to answer without a key — a platform's uptime check has
+       * nowhere to put one — so it says as little as possible when the key is missing.
+       */
+      const detailed = !ACCESS_KEY || accessAllowed(request, url);
+      response.end(JSON.stringify(
+        detailed
+          ? {
+              ok: true,
+              // An actual Google sign-in, not merely "the jar holds some cookie" —
+              // anonymous InnerTube responses set PREF and VISITOR_INFO cookies, so a
+              // non-empty jar does not mean the user is signed in.
+              signedIn: hasAuthCookie(jar.cookie ?? ""),
+              hasCookie: Boolean(jar.cookie),
+              mediaItems: mediaItems.size,
+              offline: await offlineStats(),
+            }
+          : { ok: true },
+      ));
       return;
     }
 
@@ -1775,8 +1977,47 @@ try {
 sweepStaleLoginProfiles();
 
 server.listen(PORT, HOST, () => {
-  base = `http://${HOST}:${PORT}`;
-  console.log(`[zuno] companion server on ${base}`);
+  console.log(`[zuno] companion server on http://${HOST}:${PORT}`);
   console.log(`[zuno] serving ${DIST}`);
   console.log(`[zuno] signed in: ${jar.cookie ? "yes" : "no"}`);
+  console.log(`[zuno] data: ${DATA_DIR}`);
+  console.log(`[zuno] access key: ${ACCESS_KEY ? "required" : "not required"}`);
+  if (PUBLIC_URL) console.log(`[zuno] public address: ${PUBLIC_URL}`);
 });
+
+/**
+ * Shutting down without losing anything.
+ *
+ * A cloud host sends SIGTERM before it stops an instance, and a deploy is a restart.
+ * The accounts are written as they change, but the state is saved once more on the way
+ * out, the event streams are closed so the clients do not wait for a timeout, and the
+ * process leaves on its own terms rather than being killed halfway through something.
+ */
+let shuttingDown = false;
+function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`[zuno] ${signal} — stopping`);
+
+  try {
+    saveAccounts();
+  } catch {
+    // A failed save must not stop the shutdown.
+  }
+
+  for (const client of sseClients) {
+    try {
+      client.end();
+    } catch {
+      // Already gone.
+    }
+  }
+  sseClients.clear();
+
+  server.close(() => process.exit(0));
+  // A client that will not let go would keep the process alive forever.
+  setTimeout(() => process.exit(0), 5_000).unref();
+}
+
+process.on("SIGTERM", () => shutdown("SIGTERM"));
+process.on("SIGINT", () => shutdown("SIGINT"));

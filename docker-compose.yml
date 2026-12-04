@@ -1,0 +1,26 @@
+services:
+  zuno:
+    build: .
+    image: zuno
+    ports:
+      - "8787:8787"
+    environment:
+      # The server has to listen on every address to be reachable from outside.
+      ZUNO_HOST: 0.0.0.0
+      ZUNO_PORT: 8787
+      # Where the state lives — the session, the offline store and the logs.
+      ZUNO_DATA_DIR: /data
+      # The key a caller has to present. Change it to something of your own.
+      ZUNO_ACCESS_KEY: ${ZUNO_ACCESS_KEY:?set ZUNO_ACCESS_KEY in .env or the environment}
+      # The address the browser reaches the server at. It is what the app is told to
+      # use, so it has to be the address people type.
+      ZUNO_PUBLIC_URL: ${ZUNO_PUBLIC_URL:-http://localhost:8787}
+      # Only when a proxy in front is guaranteed to strip what a client sent.
+      ZUNO_TRUST_PROXY: ${ZUNO_TRUST_PROXY:-0}
+    volumes:
+      # The state survives a restart.
+      - zuno-data:/data
+    restart: unless-stopped
+
+volumes:
+  zuno-data:

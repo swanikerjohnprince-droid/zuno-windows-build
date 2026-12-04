@@ -20,6 +20,9 @@
     "web:build": "tsc --noEmit && vite build --config vite.config.web.ts",
     "web:deploy:cf": "npm run web:build && npx --yes wrangler@4 pages deploy dist --project-name=zuno-dj --branch=main",
     "web:deploy:nf": "npm run web:build && npx --yes netlify-cli@latest deploy --dir=dist --prod",
+    "web:deploy:render": "node scripts/deploy-render.mjs",
+    "web:signin": "node scripts/signin.mjs",
+    "web:push-session": "node scripts/push-session.mjs",
     "test:web": "node scripts/run-web-tests.mjs"
   },
   "dependencies": {

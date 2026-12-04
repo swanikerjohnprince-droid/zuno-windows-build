@@ -19,7 +19,7 @@
 
 import { cacheClear, cacheGet, cacheSet, cacheSetMaxBytes, cacheStats } from "./webCache";
 import { ensureServerEventStream } from "./event";
-import { LOCAL_SERVER_BASE, rememberServerBase, serverBase } from "./serverOrigin";
+import { LOCAL_SERVER_BASE, rememberServerBase, serverBase, SERVER_ACCESS_KEY } from "./serverOrigin";
 import type { FileSystemDirectoryHandle, FileSystemFileHandle, FileSystemHandle } from "./fileSystemAccess";
 import type { RustAudioSource } from "../datasource/types";
 import {
@@ -83,7 +83,12 @@ async function callServer<T>(base: string, cmd: string, args: InvokeArgs): Promi
   try {
     response = await fetch(`${base}/__zuno/ipc`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+        // A server on the internet asks for a key. A server on this machine does not,
+        // and ignores the header if it is sent.
+        ...(SERVER_ACCESS_KEY ? { "x-zuno-key": SERVER_ACCESS_KEY } : {}),
+      },
       body: JSON.stringify({ cmd, args }),
     });
   } catch (error) {
@@ -292,6 +297,7 @@ const SERVER_COMMANDS = new Set([
   "proxy_http_request",
 
   "load_youtube_music_cookie",
+  "set_youtube_music_cookie",
   "sign_in_youtube_music",
   "refresh_youtube_music_cookie",
   "delete_youtube_music_cookie",

@@ -51,6 +51,14 @@ jobs:
       # This is what the CI workflow does too.
       - run: npm install --no-audit --no-fund
       - run: npm run web:build
+        env:
+          # Where the published app finds its companion server.
+          #
+          # Left empty, the app looks on its own origin first and then on the machine
+          # it is running on — the usual case, where the server is local. Set both
+          # secrets to point the published app at a server in the cloud instead.
+          VITE_ZUNO_SERVER_URL: ${{ secrets.ZUNO_SERVER_URL }}
+          VITE_ZUNO_SERVER_KEY: ${{ secrets.ZUNO_SERVER_KEY }}
 
       - name: Look for Cloudflare credentials
         id: credentials

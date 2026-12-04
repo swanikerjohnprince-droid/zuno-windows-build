@@ -46,6 +46,7 @@ import workletSource from "./dsp/wsolaWorklet.js?raw";
 import { detectKey } from "./dsp/keydetect";
 import { detectTempo } from "./dsp/tempo";
 import { emit } from "./event";
+import { SERVER_ACCESS_KEY } from "./serverOrigin";
 import { framesPerChunk as framesPerChunkFor, measureWarmth } from "./waveform";
 import type { RustAudioSource } from "../datasource/types";
 
@@ -544,7 +545,20 @@ function cancelFade(): void {
  * server downloads it and publishes it on its own origin, which the page can read.
  */
 async function fetchBytes(url: string): Promise<ArrayBuffer> {
-  const response = await fetch(url);
+  /*
+   * The key goes only on a request to the server.
+   *
+   * A local file comes back as a `blob:` URL, which belongs to the page itself and has
+   * no key to give.
+   */
+  const isServerRequest = url.startsWith("http://") || url.startsWith("https://");
+  const response = await fetch(url, {
+    // A server on the internet asks for a key. A server on this machine does not, and
+    // ignores the header if it is sent.
+    ...(SERVER_ACCESS_KEY && isServerRequest
+      ? { headers: { "x-zuno-key": SERVER_ACCESS_KEY } }
+      : {}),
+  });
   if (!response.ok) {
     throw new Error(`The audio download failed (HTTP ${response.status}).`);
   }

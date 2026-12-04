@@ -1,0 +1,17 @@
+# The context for the image.
+#
+# The build needs the source and the lockfile; it does not need the parts of the
+# machine that built it last time.
+
+node_modules
+dist
+.zuno-data
+.netlify
+.git
+.github
+src-tauri
+target
+landing
+docs/*.txt
+docs/*.webp
+*.log

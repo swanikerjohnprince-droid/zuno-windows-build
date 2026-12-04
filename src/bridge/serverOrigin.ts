@@ -21,6 +21,24 @@
 /** The loopback address the companion server listens on by default. */
 export const LOCAL_SERVER_BASE = "http://127.0.0.1:8787";
 
+/**
+ * The cloud server the build was pointed at, if there is one.
+ *
+ * `VITE_ZUNO_SERVER_URL` is set when the bundle is built, so a published app already
+ * knows where its backend is and an installed copy needs no setting at all. It is the
+ * last thing tried: a person with their own server can point the app at it, and the
+ * app will keep that answer across launches.
+ */
+const BUILD_SERVER_BASE = (import.meta.env.VITE_ZUNO_SERVER_URL ?? "").replace(/\/+$/, "");
+
+/**
+ * The key the cloud server asks for, if it asks for one.
+ *
+ * It is in the bundle, so it is not a secret in the strict sense — it stops a stranger
+ * who finds the address from using the server, not somebody who reads the bundle.
+ */
+export const SERVER_ACCESS_KEY = import.meta.env.VITE_ZUNO_SERVER_KEY ?? "";
+
 /** Where the remembered answer is kept. */
 const SERVER_BASE_KEY = "zuno.server.base";
 
@@ -51,6 +69,8 @@ export function serverBase(): string {
   } catch {
     // Private browsing, or a storage the page may not touch.
   }
+
+  if (BUILD_SERVER_BASE) return BUILD_SERVER_BASE;
   return "";
 }
 

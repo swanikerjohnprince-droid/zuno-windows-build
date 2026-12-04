@@ -25,6 +25,7 @@ const TESTS = [
   ["the ID3v2 repair", "server/test-id3.mjs", []],
   ["the audio worklet", "server/test-dsp.mjs", []],
   ["the long answer", "server/test-ipc-keepalive.mjs", []],
+  ["the access key", "server/test-access-key.mjs", []],
   ["the installable app", "server/test-pwa.mjs", []],
   ["the sign-in cleanup", "server/test-signin-cleanup.mjs", []],
   ["the offline store", "server/test-offline-store.mjs", []],
