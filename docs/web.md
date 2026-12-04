@@ -276,6 +276,11 @@ curl -X PUT "https://api.netlify.com/api/v1/sites/$NETLIFY_SITE_ID" \
 
 It is a setting on the site, not on a deploy, so it stays off for every later deploy.
 
+One thing Netlify adds on its own: a small performance overlay script, injected into
+every page it serves. It is harmless, and the site is free, but it is a third-party
+script in an otherwise self-contained app — and it cannot be turned off from the API,
+only from the dashboard.
+
 Netlify's free tier is the weakest of the bunch: it is credit-based now, 300 credits a
 month, and bandwidth costs 20 credits a gigabyte — so about 15 GB a month before the
 site stops being free. For a bundle of a few hundred kilobytes that is plenty, but it
