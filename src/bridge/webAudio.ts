@@ -46,6 +46,7 @@ import workletSource from "./dsp/wsolaWorklet.js?raw";
 import { detectKey } from "./dsp/keydetect";
 import { detectTempo } from "./dsp/tempo";
 import { emit } from "./event";
+import { framesPerChunk as framesPerChunkFor, measureWarmth } from "./waveform";
 import type { RustAudioSource } from "../datasource/types";
 
 // ---------------------------------------------------------------------------
@@ -1074,6 +1075,8 @@ export async function nativeAudioSetEqualizer(preampDb: number, bandsDb: number[
 
 export type TrackAnalysis = {
   peaks: number[];
+  /** Per bucket: how much of that moment is treble rather than bass, 0-255. */
+  spectral: number[];
   bpm: number | null;
   bpmConfidence: number;
   firstBeatSec: number;
@@ -1122,9 +1125,13 @@ export async function nativeAudioWaveform(
   // tempo and key want the centred mix, where the kick, snare and chords are.
   const data = Array.from({ length: channels }, (_, index) => buffer!.getChannelData(index));
 
-  // Peaks are kept in fixed ~20 ms chunks first and only afterwards resampled to
-  // `buckets`, which removes any need to estimate the track's length.
-  const framesPerChunk = Math.max(1, Math.floor(sampleRate / 50));
+  /*
+   * The chunks are 5 ms long, the same as the Rust engine's.
+   *
+   * A zoomed-in strip shows the real envelope of a transient rather than a staircase of
+   * blocks.
+   */
+  const framesPerChunk = framesPerChunkFor(sampleRate);
   const chunks: number[] = [];
   let chunkPeak = 0;
   const mono = new Float32Array(frames);
@@ -1161,11 +1168,18 @@ export async function nativeAudioWaveform(
     }
   }
 
+  /*
+   * The colour of each bucket: the share of that moment's energy that is treble rather
+   * than bass. It is measured over the same mono mix the tempo and the key are.
+   */
+  const spectral = measureWarmth(mono, sampleRate, count);
+
   const tempo = detectTempo(mono, sampleRate);
   const key = detectKey(mono, sampleRate);
 
   return {
     peaks,
+    spectral,
     bpm: tempo?.bpm ?? null,
     bpmConfidence: tempo?.confidence ?? 0,
     firstBeatSec: tempo?.firstBeatSec ?? 0,
