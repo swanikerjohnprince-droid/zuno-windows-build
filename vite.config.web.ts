@@ -25,21 +25,30 @@ function serviceWorkerPlugin(): Plugin {
     name: "zuno-service-worker",
     apply: "build",
     generateBundle(_options, bundle) {
+      /*
+       * The precache list is relative.
+       *
+       * A relative path is resolved against the worker's own URL, so the list is correct
+       * wherever the app is served from: at the root of a domain, or under a subpath,
+       * which is what GitHub Pages does with a project site. An absolute path would point
+       * at the root of the domain and 404.
+       */
       const assets = Object.keys(bundle)
         // The audio DSP test page is a development tool, not part of the app.
         .filter((name) => !name.startsWith("audio-dsp-test"))
-        .filter((name) => !name.endsWith(".map"))
-        .map((name) => `/${name}`);
+        .filter((name) => !name.endsWith(".map"));
 
-      const precache = [
-        "/",
-        "/index.html",
-        "/manifest.webmanifest",
-        "/icon-192.png",
-        "/icon-512.png",
-        "/icon-maskable-512.png",
-        ...assets,
-      ];
+      const precache = Array.from(
+        new Set([
+          "./",
+          "index.html",
+          "manifest.webmanifest",
+          "icon-192.png",
+          "icon-512.png",
+          "icon-maskable-512.png",
+          ...assets,
+        ]),
+      );
 
       this.emitFile({
         type: "asset",
@@ -93,6 +102,17 @@ function swapModulePlugin(internalPath: string, browserPath: string): Plugin {
  * untouched and still uses the real Tauri packages.
  */
 export default defineConfig({
+  /*
+   * The base is relative.
+   *
+   * The app is served from the root of a domain by the companion server, and from a
+   * subpath by GitHub Pages, which serves a project site from `/<repo>/`. A relative
+   * base works in both, and so does everything built on top of it: the service worker
+   * registers against the page's own address, and the manifest's paths are relative to
+   * the manifest's own address.
+   */
+  base: "./",
+
   plugins: [
     react(),
     tailwindcss(),

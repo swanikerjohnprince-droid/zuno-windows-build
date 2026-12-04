@@ -23,7 +23,7 @@ const NAVIGATION_TIMEOUT_MS = 4_000;
 /**
  * Builds the service worker's source.
  *
- * @param {string[]} precache The paths to precache, absolute and rooted at the scope.
+ * @param {string[]} precache The paths to precache, relative to the worker's own URL.
  * @returns {string} The service worker's source.
  */
 export function createServiceWorker(precache) {
@@ -43,6 +43,15 @@ const PRECACHE = ${list};
 
 /** How long the network gets to answer a page load. */
 const NAVIGATION_TIMEOUT_MS = ${NAVIGATION_TIMEOUT_MS};
+
+/**
+ * Where the app lives.
+ *
+ * The scope is the directory the worker was registered in — the root of the app, whether
+ * that is the root of a domain or a subpath such as GitHub Pages' /<repo>/. Every path
+ * in this file is relative to it, so the worker works in both places.
+ */
+const SCOPE_PATH = new URL(self.registration.scope).pathname;
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -73,7 +82,7 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
 
   // The companion server's own traffic: never cached.
-  if (url.pathname.startsWith("/__zuno/")) return;
+  if (url.pathname.startsWith(SCOPE_PATH + "__zuno/")) return;
 
   // A page load: the network first, so a new build is picked up at once, and the cached
   // shell when the network does not answer.
@@ -125,12 +134,12 @@ async function handleNavigation(request) {
       statusText: response.statusText,
       headers,
     });
-    void caches.open(CACHE).then((cache) => cache.put("/index.html", shell.clone()));
+    void caches.open(CACHE).then((cache) => cache.put("index.html", shell.clone()));
     return shell;
   } catch {
     // No network, or too slow: the cached shell.
     const cache = await caches.open(CACHE);
-    const cached = (await cache.match("/index.html")) ?? (await cache.match("/"));
+    const cached = (await cache.match("index.html")) ?? (await cache.match("./"));
     if (cached) return cached;
     return new Response(
       "<!doctype html><meta charset=utf-8><title>Zuno</title>" +

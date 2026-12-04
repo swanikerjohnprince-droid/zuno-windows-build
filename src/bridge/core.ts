@@ -93,6 +93,25 @@ async function callServer<T>(base: string, cmd: string, args: InvokeArgs): Promi
   }
 
   /*
+   * The origin may not be the companion server at all.
+   *
+   * When the frontend is hosted on a static host and the server runs on this machine,
+   * the same-origin request lands on the static host, which answers with a page rather
+   * than with our envelope. That is not a failed command — it is the signal that the
+   * server is somewhere else, and the caller uses it to go looking.
+   *
+   * The companion server always answers `/__zuno/ipc` with JSON, so the content type
+   * is the honest test. A status code is not: the server forwards the upstream's status
+   * when a proxied request fails, and a 404 from YouTube is still our answer.
+   */
+  const contentType = response.headers.get("content-type") ?? "";
+  if (!contentType.includes("application/json")) {
+    throw new ServerUnreachable(
+      `${base || "this origin"} is not the Zuno companion server (it answered ${response.status} ${contentType || "with no content type"})`,
+    );
+  }
+
+  /*
    * The body is read as text rather than parsed by `response.json()`.
    *
    * A command that takes a while gets a newline from the server every fifteen seconds

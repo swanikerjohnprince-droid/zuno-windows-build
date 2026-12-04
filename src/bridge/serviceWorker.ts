@@ -12,7 +12,17 @@ export function registerServiceWorker(): void {
   if (import.meta.env.DEV) return;
 
   const register = () => {
-    navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch((error: unknown) => {
+    /*
+     * Both the script's address and the scope are built from the page's own address.
+     *
+     * The app may be served from the root of a domain or from a subpath — GitHub Pages
+     * serves a project site from `/<repo>/` — and a worker can only control a scope
+     * below its own path. Deriving both from the page means the worker registers in
+     * whichever place the app actually is, without being told which that is.
+     */
+    const script = new URL("sw.js", document.baseURI).href;
+    const scope = new URL("./", document.baseURI).href;
+    navigator.serviceWorker.register(script, { scope }).catch((error: unknown) => {
       // A failed registration is not fatal: the app still works, it just will not open
       // without a network.
       console.warn("[zuno] the service worker could not be registered", error);
