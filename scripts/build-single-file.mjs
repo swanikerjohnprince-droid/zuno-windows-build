@@ -26,6 +26,7 @@
 
 import { spawnSync } from "node:child_process";
 import {
+  chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -35,6 +36,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
+import { build } from "esbuild";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const DIST = join(ROOT, "dist");
@@ -82,7 +84,7 @@ function filesUnder(folder, prefix = "") {
   return out;
 }
 
-function main() {
+async function main() {
   if (!existsSync(join(DIST, "index.html"))) {
     throw new Error("the web bundle is missing — run `npm run web:build` first");
   }
@@ -92,18 +94,23 @@ function main() {
 
   // -- 1. The server, as one file ---------------------------------------------
   const bundled = join(BUILD, "zuno.cjs");
-  run(process.execPath, [
-    join(ROOT, "node_modules", "esbuild", "bin", "esbuild"),
-    join(ROOT, "server", "index.mjs"),
-    "--bundle",
-    "--platform=node",
-    "--format=cjs",
-    "--target=node22",
-    "--log-level=warning",
+  /*
+   * The bundler is used through its own API rather than by running its command:
+   * the command is a different file on every platform — a shell script, a `.cmd`
+   * file, or the native program itself — and the API is the same everywhere.
+   */
+  await build({
+    entryPoints: [join(ROOT, "server", "index.mjs")],
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    target: "node22",
+    logLevel: "warning",
     // The server is told which version it is, so the app can say what it is running.
-    `--define:__ZUNO_VERSION__=${JSON.stringify(version)}`,
-    `--outfile=${bundled}`,
-  ]);
+    define: { __ZUNO_VERSION__: JSON.stringify(version) },
+    outfile: bundled,
+  });
+  console.log(`[zuno] the server, as one file: ${bundled}`);
 
   // -- 2. The web bundle, as assets --------------------------------------------
   const assets = {};
@@ -161,6 +168,17 @@ function main() {
     run("codesign", ["--sign", "-", "--force", OUTPUT]);
   }
 
+  /*
+   * A file that lost its permission to run is a file that cannot be run.
+   *
+   * The copy is made from Node, which can run, but the injection rewrites the file
+   * and may leave it without the permission bit. On the systems that care, it is
+   * put back.
+   */
+  if (process.platform !== "win32") {
+    chmodSync(OUTPUT, 0o755);
+  }
+
   const size = (statSync(OUTPUT).size / (1024 * 1024)).toFixed(1);
   console.log();
   console.log(`[zuno] ${OUTPUT} — ${size} MB`);
@@ -168,4 +186,4 @@ function main() {
   console.log("[zuno] the app and its server are both inside it; nothing is hosted.");
 }
 
-main();
+await main();

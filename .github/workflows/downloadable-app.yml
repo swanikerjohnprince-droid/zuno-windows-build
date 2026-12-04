@@ -28,24 +28,20 @@ concurrency:
 
 jobs:
   build:
-    name: ${{ matrix.platform }}-${{ matrix.arch }}
+    name: ${{ matrix.label }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: windows-latest
-            platform: windows
-            arch: x64
-          - os: macos-13
-            platform: macos
-            arch: x64
+            label: windows-x64
+          - os: macos-15
+            label: macos-intel
           - os: macos-latest
-            platform: macos
-            arch: arm64
+            label: macos-arm64
           - os: ubuntu-latest
-            platform: linux
-            arch: x64
+            label: linux-x64
     steps:
       - uses: actions/checkout@v4
 
@@ -62,17 +58,30 @@ jobs:
 
       - run: npm run web:build-single
 
+      # The file knows what it is — the build names it after the machine it was
+      # built on — so the name is read rather than assumed.
+      - name: What was built
+        id: built
+        shell: bash
+        run: |
+          file=$(ls release/zuno-* | head -n 1)
+          echo "file-name=$(basename "$file")" >> "$GITHUB_OUTPUT"
+          echo "built $(basename "$file")"
+
       # A binary downloaded on its own loses its permission to run. An archive keeps it.
       - name: Pack it
         if: runner.os != 'Windows'
-        run: tar -czf "zuno-${{ matrix.platform }}-${{ matrix.arch }}.tar.gz" -C release "zuno-"*
+        shell: bash
+        run: |
+          tar -czf "${{ steps.built.outputs.file-name }}.tar.gz" -C release "${{ steps.built.outputs.file-name }}"
+          echo "packed ${{ steps.built.outputs.file-name }}.tar.gz"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: zuno-${{ matrix.platform }}-${{ matrix.arch }}
+          name: zuno-${{ matrix.label }}
           path: |
             release/zuno-*
-            zuno-${{ matrix.platform }}-${{ matrix.arch }}.tar.gz
+            *.tar.gz
           if-no-files-found: error
 
   release:
@@ -101,28 +110,48 @@ jobs:
       - name: List what is going in
         run: ls -la artifacts/*/
 
+      # The body is written from the files themselves, so it cannot describe
+      # something that is not there.
+      - name: Write the release notes
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          {
+            echo "The Zuno app, as one file."
+            echo
+            echo "Download it, run it, and the app opens in your browser. The server is"
+            echo "inside the file — there is nothing else to install, and nothing is hosted"
+            echo "for it to work."
+            echo
+            echo "| | |"
+            echo "| --- | --- |"
+            for file in artifacts/*/*; do
+              name=$(basename "$file")
+              case "$name" in
+                *.exe)
+                  echo "| Windows | \`$name\` — Windows may ask you to confirm the file is safe, because it is not signed |"
+                  ;;
+                *macos*.tar.gz)
+                  echo "| macOS | \`$name\` — unpack it, then right-click \`zuno\` and choose *Open* the first time; it is not notarised |"
+                  ;;
+                *linux*.tar.gz)
+                  echo "| Linux | \`$name\` — unpack it and run \`./zuno\` |"
+                  ;;
+              esac
+            done
+            echo
+            echo "The app and the server both run on your own machine. Your YouTube Music"
+            echo "session, your offline tracks and your settings are kept in your home"
+            echo "folder, in \`.zuno\`."
+          } > release-notes.md
+          cat release-notes.md
+
       - name: Make the release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: artifacts/*/*
           name: Zuno ${{ github.ref_name }}
-          body: |
-            The Zuno app, as one file.
-
-            Download it, run it, and the app opens in your browser. The server is
-            inside the file — there is nothing else to install, and nothing is hosted
-            for it to work.
-
-            | | |
-            | --- | --- |
-            | Windows | `zuno-*-windows-x64.exe` — right-click, *Run as administrator* is not needed; Windows may ask you to confirm the file is safe, because it is not signed |
-            | macOS | `zuno-*-macos-*.tar.gz` — unpack it, then right-click `zuno` and choose *Open* the first time; it is not notarised |
-            | Linux | `zuno-*-linux-*.tar.gz` — unpack it and run `./zuno` |
-
-            The app and the server both run on your own machine. Your YouTube Music
-            session, your offline tracks and your settings are kept in your home
-            folder, in `.zuno`.
+          body_path: release-notes.md
 
   # A build that is not a release is still worth having — it is how a change is checked
   # before it is tagged.
@@ -135,11 +164,14 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: zuno-linux-x64
           path: artifacts
 
       - name: Unpack it
-        run: tar -xzf artifacts/*.tar.gz -C artifacts
+        run: |
+          for file in artifacts/*/*linux*.tar.gz; do
+            tar -xzf "$file" -C artifacts
+          done
+          ls -la artifacts
 
       - name: It serves the whole app
         run: |
