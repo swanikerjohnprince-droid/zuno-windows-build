@@ -331,6 +331,7 @@ const SERVER_COMMANDS = new Set([
 
   "frontend_log",
   "desktop_environment",
+  "app_runtime_info",
   "quit_app",
   "app_memory_report",
   "open_current_log",

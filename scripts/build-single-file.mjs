@@ -100,6 +100,8 @@ function main() {
     "--format=cjs",
     "--target=node22",
     "--log-level=warning",
+    // The server is told which version it is, so the app can say what it is running.
+    `--define:__ZUNO_VERSION__=${JSON.stringify(version)}`,
     `--outfile=${bundled}`,
   ]);
 

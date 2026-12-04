@@ -85,6 +85,22 @@ function readBundledAsset(name) {
   }
 }
 
+/**
+ * The version this server was built with.
+ *
+ * The bundler that makes the one-file app is told the version and puts it in. A server
+ * run from a checkout reads it out of `package.json` instead.
+ */
+const VERSION = (() => {
+  if (typeof __ZUNO_VERSION__ === "string") return __ZUNO_VERSION__;
+  try {
+    const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
+    return typeof pkg.version === "string" ? pkg.version : "unknown";
+  } catch {
+    return "unknown";
+  }
+})();
+
 /*
  * Where the server keeps its state.
  *
@@ -1314,6 +1330,24 @@ const handlers = {
 
   async desktop_environment() {
     return "";
+  },
+
+  /**
+   * What this server is.
+   *
+   * The app asks, because the answer decides what it can do about updates: a page
+   * hosted somewhere is replaced by a new deployment and the service worker picks it
+   * up, while the one-file app is a file somebody downloaded, and a new version is a
+   * new file to download.
+   */
+  async app_runtime_info() {
+    return {
+      version: VERSION,
+      singleFile: Boolean(SEA),
+      platform: process.platform,
+      arch: process.arch,
+      dataDir: DATA_DIR,
+    };
   },
 
   async quit_app() {

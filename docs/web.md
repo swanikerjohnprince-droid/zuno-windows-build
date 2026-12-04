@@ -170,6 +170,23 @@ That writes `release/zuno-<version>-<platform>-<arch>`. The build is in
 puts the web bundle inside it as assets, and attaches the whole thing to a copy of
 Node's own executable.
 
+### On a phone
+
+A phone is the one place the one-file app does not go. There is no way to run a Node
+executable on iOS, and the Android ones are built against a different C library than
+Termux provides.
+
+A phone does not need one, though. The hosted page installs from the browser — *Add to
+Home Screen* on iOS, *Install app* on Android — and the server it talks to can be
+anywhere: a server in the cloud, or a computer on the same Wi-Fi running the one-file
+app with `ZUNO_HOST=0.0.0.0`.
+
+One thing to know about that last arrangement: a page served from
+`http://192.168.1.20:8787` is not a secure origin, so the browser will not register the
+service worker or offer to install it there. The app still works — it just is not an
+installed app, and it needs the network. The hosted page over `https` is the one that
+installs.
+
 ### Hosting it — the page on someone else's server
 
 The web build is a PWA. Chrome and Edge offer "Install" in the address bar; Safari

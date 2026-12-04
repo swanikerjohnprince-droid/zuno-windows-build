@@ -1,13 +1,10 @@
 import { getVersion } from "@tauri-apps/api/app";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type DownloadEvent, type Update } from "@tauri-apps/plugin-updater";
+import { IS_WEB_BUILD, RELEASES_API_URL, RELEASES_URL } from "./buildTarget";
 import { logInternalError } from "./logging";
 
 const RELEASE_TAG_PREFIX = "v";
-const RELEASES_URL =
-  "https://github.com/noFAYZ/zuno/releases/tag";
-const RELEASES_API_URL =
-  "https://api.github.com/repos/noFAYZ/zuno/releases/latest";
 const SNOOZE_PREFIX = "just-another-music-client:update-snooze:";
 const SNOOZE_DURATION_MS = 24 * 60 * 60 * 1000;
 
@@ -91,7 +88,14 @@ export async function checkForUpdates(): Promise<UpdateInfo | null> {
     installedVersion: update.currentVersion,
     version: update.version,
     releaseUrl: `${RELEASES_URL}/${RELEASE_TAG_PREFIX}${encodeURIComponent(update.version)}`,
-    canInstall: true,
+    /*
+     * A web build cannot replace the file it is running from.
+     *
+     * The one-file app is a downloaded executable, and a running one cannot be
+     * overwritten — so the update is a download, and the toast offers the release
+     * page instead of an install button.
+     */
+    canInstall: !IS_WEB_BUILD,
     update,
   };
 }
