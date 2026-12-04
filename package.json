@@ -18,6 +18,7 @@
     "web:status": "node scripts/server-control.mjs status",
     "web:dev": "vite --config vite.config.web.ts",
     "web:build": "tsc --noEmit && vite build --config vite.config.web.ts",
+    "web:deploy:cf": "npm run web:build && npx --yes wrangler@4 pages deploy dist --project-name=zuno-dj --branch=main",
     "test:web": "node scripts/run-web-tests.mjs"
   },
   "dependencies": {

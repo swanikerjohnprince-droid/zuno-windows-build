@@ -134,9 +134,10 @@ npm run web
 That builds the bundle and serves it on <http://127.0.0.1:8787>, where the browser can
 install it as an app.
 
-There is also a hosted copy, deployed from this repository on every push:
+There is also a hosted copy, deployed to Cloudflare Pages from this repository on every
+push:
 
-**<https://swanikerjohnprince-droid.github.io/zuno-windows-build/>**
+**<https://zuno.pages.dev/>**
 
 The browser cannot call YouTube's API on its own — the request is refused before it
 leaves — and the signed audio URLs are bound to the machine that fetched them. So the app
@@ -149,8 +150,8 @@ npm run web:stop     # stop it again
 
 The frontend is a plain static bundle, so it can be hosted anywhere free — Cloudflare
 Pages, GitHub Pages, Netlify — while the server stays on the machine that plays the
-music. [`docs/web.md`](docs/web.md) has the whole picture: what changed, what it costs,
-and how to deploy it.
+music. This repository publishes to Cloudflare Pages; [`docs/web.md`](docs/web.md) has
+the whole picture: what changed, what it costs, and how to deploy it.
 
 One wrinkle when the frontend and the server are on different machines: Chrome asks
 before letting a public page reach an address on your local network. Say yes when it

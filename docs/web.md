@@ -123,9 +123,10 @@ time, which is how a single afternoon of trying to sign in filled the disk.
 The web build is a PWA. Chrome and Edge offer "Install" in the address bar; Safari
 offers "Add to Dock" on the share sheet.
 
-A hosted copy is deployed from this repository on every push to `main`:
+A hosted copy is deployed to Cloudflare Pages from this repository on every push to
+`main`:
 
-**<https://swanikerjohnprince-droid.github.io/zuno-windows-build/>**
+**<https://zuno.pages.dev/>**
 
 The service worker caches the app's shell — the page, the bundles and the icons — so the
 app opens with no network at all. What it deliberately does not cache is the companion
@@ -171,38 +172,37 @@ Free, unlimited bandwidth, and the shortest path. The free plan gives you 500 bu
 month, 20,000 files a site, and a 25 MiB ceiling on any one asset — the bundle is well
 inside all three, and static asset requests are not metered.
 
-1. Push the repository to GitHub or GitLab.
-2. In Cloudflare, **Workers & Pages → Create → Pages → Connect to Git**.
-3. Build command: `npm run web:build`
-4. Build output directory: `dist`
-5. Node version: 20 or newer (set it under **Settings → Builds → Environment variables**)
+This repository publishes there on every push to `main`, through
+`.github/workflows/cloudflare-pages.yml`. The bundle is built on the runner and Wrangler
+uploads it, so the build is the same one the CI workflow runs and the deployed bytes are
+the bytes that were tested.
+
+The deploy needs two repository secrets:
+
+| Secret | Where it comes from |
+| --- | --- |
+| `CLOUDFLARE_API_TOKEN` | A token with **Account → Cloudflare Pages → Edit** |
+| `CLOUDFLARE_ACCOUNT_ID` | The account id, on the dashboard's Zone Overview page |
+
+```sh
+gh secret set CLOUDFLARE_API_TOKEN
+gh secret set CLOUDFLARE_ACCOUNT_ID
+```
+
+Without them the workflow still builds the bundle and still passes — it says in the job
+summary that it had nowhere to publish to. A fork without the secrets should not show a
+red X.
+
+To publish by hand instead:
+
+```sh
+npx wrangler login
+npx wrangler pages project create zuno --production-branch main
+npm run web:deploy:cf
+```
 
 You get a `*.pages.dev` address with a certificate already on it, which is what the
 service worker needs — it only runs on a secure origin.
-
-### GitHub Pages
-
-Free for public repositories, with a soft cap of 100 GB of traffic a month and a 1 GB
-ceiling on the published site. A deploy that takes longer than ten minutes is killed,
-which is not a risk here — the build takes about twenty seconds.
-
-The workflow is already in the repository, at `.github/workflows/pages.yml`. It builds
-the web bundle on every push to `main` and publishes it, so the steps are:
-
-1. Push the repository to GitHub.
-2. **Settings → Pages → Source: GitHub Actions**.
-3. Wait for the run, then copy the URL out of the job's summary.
-
-The site is served from a subpath — `https://<user>.github.io/<repo>/` — and the web
-build is built for that: the asset paths, the service worker's scope and the manifest's
-paths are all relative, so the same bundle works at the root of a domain or under a
-subpath. `npm run web:build` is all it takes to put the bundle somewhere else.
-
-The one thing a GitHub Pages site cannot do by itself is reach the companion server: see
-the note on Chrome's local network permission below.
-
-There is no `404.html` to add: the app has no client-side routes, so every path it
-opens is the one it was served.
 
 ### Other hosts
 
@@ -214,6 +214,10 @@ Netlify's free tier is the weakest of the bunch: it is credit-based now, 300 cre
 month, and bandwidth costs 20 credits a gigabyte — so about 15 GB a month before the
 site stops being free. For a bundle of a few hundred kilobytes that is plenty, but it
 is a metered plan where Cloudflare's is not.
+
+The bundle is built for a subpath as well as a root, so it works at
+`https://<user>.github.io/<repo>/` or on any other project site without a rebuild: the
+asset paths, the service worker's scope and the manifest's paths are all relative.
 
 ---
 

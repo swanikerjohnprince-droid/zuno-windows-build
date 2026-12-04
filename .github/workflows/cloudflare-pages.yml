@@ -1,0 +1,77 @@
+name: Deploy the web build to Cloudflare Pages
+
+# The same bundle GitHub Pages publishes, published to Cloudflare as well.
+#
+# Cloudflare Pages' free plan has no bandwidth ceiling and no build-time charge for a
+# static bundle, so it is the better home for the frontend; the companion server stays
+# on the machine that plays the music either way.
+#
+# The deploy is a Direct Upload: the bundle is built here, on the runner, and Wrangler
+# pushes it. Cloudflare's own Git integration would build it there instead — the
+# difference is who runs the build, not what gets served.
+#
+# The deploy needs two repository secrets:
+#
+#   CLOUDFLARE_API_TOKEN   a token with Account / Cloudflare Pages / Edit
+#   CLOUDFLARE_ACCOUNT_ID  the account id, from the dashboard's Zone Overview page
+#
+# Without them the build still runs and the job still passes — it just says it had
+# nowhere to deploy to. A fork without the secrets should not show a red X.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  # The action records the deployment on GitHub, so the commit and the live site can be
+  # read off each other.
+  deployments: write
+
+# One deployment at a time. A newer push cancels the run that is still going.
+concurrency:
+  group: cloudflare-pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          # Vite 7 wants Node 20.19 or newer, and 22 is the current LTS.
+          node-version: 22
+          cache: npm
+
+      # `npm install`, not `npm ci`: the committed lockfile is missing optional bundled
+      # dependencies, and `npm ci` refuses to install a lockfile it thinks is out of sync.
+      # This is what the CI workflow does too.
+      - run: npm install --no-audit --no-fund
+      - run: npm run web:build
+
+      - name: Look for Cloudflare credentials
+        id: credentials
+        env:
+          TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -n "$TOKEN" ] && [ -n "$ACCOUNT" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "No Cloudflare credentials — the bundle was built but not published." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Deploy to Cloudflare Pages
+        if: steps.credentials.outputs.configured == 'true'
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          gitHubToken: ${{ secrets.GITHUB_TOKEN }}
+          # `main` is the production branch, so this is the live site rather than a
+          # preview. The commit is attached so the deployment can be traced back.
+          command: pages deploy dist --project-name=zuno-dj --branch=main --commit-hash=${{ github.sha }}

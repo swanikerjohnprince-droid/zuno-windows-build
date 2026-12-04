@@ -1,0 +1,19 @@
+# Cloudflare Pages.
+#
+# The frontend is a static bundle, so all this needs to say is where the bundle is and
+# what the project is called. The bundle itself is built by `npm run web:build`.
+#
+#   npm run web:deploy:cf
+#
+# The desktop build is not affected by anything in here: `vite.config.ts` and the Rust
+# backend are untouched, and this file only describes the web bundle.
+
+name = "zuno"
+compatibility_date = "2026-12-04"
+
+# The bundle Vite writes, and the directory `wrangler pages deploy` uploads.
+pages_build_output_dir = "dist"
+
+# The Pages project the bundle is uploaded to is `zuno-dj`, and it is served from
+# https://zuno-dj.pages.dev/. The project name and the address are two different
+# things, so the name is given on the command line: `npm run web:deploy:cf`.
