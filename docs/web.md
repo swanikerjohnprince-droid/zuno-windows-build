@@ -123,6 +123,10 @@ time, which is how a single afternoon of trying to sign in filled the disk.
 The web build is a PWA. Chrome and Edge offer "Install" in the address bar; Safari
 offers "Add to Dock" on the share sheet.
 
+A hosted copy is deployed from this repository on every push to `main`:
+
+**<https://swanikerjohnprince-droid.github.io/zuno-windows-build/>**
+
 The service worker caches the app's shell — the page, the bundles and the icons — so the
 app opens with no network at all. What it deliberately does not cache is the companion
 server's traffic: a cached copy of a track would be a stale copy of a track.
