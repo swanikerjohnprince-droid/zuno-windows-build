@@ -1,0 +1,20 @@
+# Netlify.
+#
+# The frontend is a static bundle, so all this needs to say is where the bundle is and
+# what to build it with. The bundle itself is built by `npm run web:build`.
+#
+#   npm run web:deploy:nf
+#
+# The desktop build is not affected by anything in here: `vite.config.ts` and the Rust
+# backend are untouched, and this file only describes the web bundle.
+#
+# This is here so that connecting the repository to Netlify's own Git integration works
+# without any further setting. The publish path is the same either way.
+
+[build]
+  command = "npm run web:build"
+  publish = "dist"
+
+[build.environment]
+  # Vite 7 wants Node 20.19 or newer, and 22 is the current LTS.
+  NODE_VERSION = "22"

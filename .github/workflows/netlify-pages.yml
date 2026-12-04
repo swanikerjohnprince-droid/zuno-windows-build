@@ -1,0 +1,74 @@
+name: Deploy the web build to Netlify
+
+# The same bundle GitHub Pages and Cloudflare Pages publish, published to Netlify as
+# well. Three hosts, one bundle, one build.
+#
+# The deploy is a Direct Upload: the bundle is built here, on the runner, and Netlify's
+# CLI pushes it. Netlify's own Git integration would build it there instead — the
+# difference is who runs the build, not what gets served.
+#
+# The deploy needs two repository secrets:
+#
+#   NETLIFY_AUTH_TOKEN  a personal access token
+#   NETLIFY_SITE_ID     the project id, from the project's settings
+#
+# Without them the build still runs and the job still passes — it just says it had
+# nowhere to deploy to. A fork without the secrets should not show a red X.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deployment at a time. A newer push cancels the run that is still going.
+concurrency:
+  group: netlify
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          # Vite 7 wants Node 20.19 or newer, and 22 is the current LTS.
+          node-version: 22
+          cache: npm
+
+      # `npm install`, not `npm ci`: the committed lockfile is missing optional bundled
+      # dependencies, and `npm ci` refuses to install a lockfile it thinks is out of sync.
+      # This is what the CI workflow does too.
+      - run: npm install --no-audit --no-fund
+      - run: npm run web:build
+
+      - name: Look for Netlify credentials
+        id: credentials
+        env:
+          TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+          SITE: ${{ secrets.NETLIFY_SITE_ID }}
+        run: |
+          if [ -n "$TOKEN" ] && [ -n "$SITE" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "No Netlify credentials — the bundle was built but not published." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Deploy to Netlify
+        if: steps.credentials.outputs.configured == 'true'
+        env:
+          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+          NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
+          # The CLI phones home about its own use; there is no reason for it to.
+          NETLIFY_TELEMETRY_DISABLED: "1"
+        run: >
+          npx --yes netlify-cli@latest deploy
+          --dir=dist
+          --site="$NETLIFY_SITE_ID"
+          --prod
+          --message="Deploy ${{ github.sha }}"

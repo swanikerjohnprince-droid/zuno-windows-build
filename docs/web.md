@@ -126,7 +126,11 @@ offers "Add to Dock" on the share sheet.
 A hosted copy is deployed to Cloudflare Pages from this repository on every push to
 `main`:
 
-**<https://zuno.pages.dev/>**
+**<https://zuno-dj.pages.dev/>**
+
+There are two more, publishing the same bundle: GitHub Pages at
+<https://swanikerjohnprince-droid.github.io/zuno-windows-build/> and Netlify at
+<https://zuno-dj.netlify.app/>.
 
 The service worker caches the app's shell — the page, the bundles and the icons — so the
 app opens with no network at all. What it deliberately does not cache is the companion
@@ -166,15 +170,26 @@ npm run web:build
 
 Then point any static host at `dist/`.
 
+This repository publishes the bundle to three hosts at once, one workflow each, all
+three triggered by a push to `main`:
+
+| Host | Address | Workflow |
+| --- | --- | --- |
+| Cloudflare Pages | <https://zuno-dj.pages.dev/> | `.github/workflows/cloudflare-pages.yml` |
+| GitHub Pages | <https://swanikerjohnprince-droid.github.io/zuno-windows-build/> | `.github/workflows/pages.yml` |
+| Netlify | <https://zuno-dj.netlify.app/> | `.github/workflows/netlify-pages.yml` |
+
+They are the same bytes at the same paths, and each one is a copy that can be lost
+without losing the others. The service worker caches the shell on whichever host the
+app was installed from, so an installed copy keeps working even if that host goes away.
+
 ### Cloudflare Pages
 
 Free, unlimited bandwidth, and the shortest path. The free plan gives you 500 builds a
 month, 20,000 files a site, and a 25 MiB ceiling on any one asset — the bundle is well
 inside all three, and static asset requests are not metered.
 
-This repository publishes there on every push to `main`, through
-`.github/workflows/cloudflare-pages.yml`. The bundle is built on the runner and Wrangler
-uploads it, so the build is the same one the CI workflow runs and the deployed bytes are
+The bundle is built on the runner and Wrangler uploads it, so the deployed bytes are
 the bytes that were tested.
 
 The deploy needs two repository secrets:
@@ -197,27 +212,63 @@ To publish by hand instead:
 
 ```sh
 npx wrangler login
-npx wrangler pages project create zuno --production-branch main
+npx wrangler pages project create zuno-dj --production-branch main
 npm run web:deploy:cf
 ```
 
 You get a `*.pages.dev` address with a certificate already on it, which is what the
 service worker needs — it only runs on a secure origin.
 
-### Other hosts
+### GitHub Pages
 
-Netlify, Vercel (static), GitLab Pages and Render's static sites all work the same way:
-build command `npm run web:build`, output directory `dist`. A rewrite rule that sends
-every path to `/index.html` is harmless, though the app has no paths of its own.
+Free for public repositories, with a soft cap of 100 GB of traffic a month and a 1 GB
+ceiling on the published site. A deploy that takes longer than ten minutes is killed,
+which is not a risk here — the build takes about twenty seconds.
+
+The site is served from a subpath — `https://<user>.github.io/<repo>/` — and the web
+build is built for that: the asset paths, the service worker's scope and the manifest's
+paths are all relative, so the same bundle works at the root of a domain or under a
+subpath. `npm run web:build` is all it takes to put the bundle somewhere else.
+
+There is no `404.html` to add: the app has no client-side routes, so every path it
+opens is the one it was served.
+
+### Netlify
+
+The same direct-upload arrangement: the bundle is built on the runner and Netlify's CLI
+uploads it. The deploy needs two repository secrets:
+
+| Secret | Where it comes from |
+| --- | --- |
+| `NETLIFY_AUTH_TOKEN` | A personal access token, from **Applications → Personal access tokens** |
+| `NETLIFY_SITE_ID` | The project id, from the project's settings |
+
+```sh
+gh secret set NETLIFY_AUTH_TOKEN
+gh secret set NETLIFY_SITE_ID
+```
+
+To publish by hand instead:
+
+```sh
+export NETLIFY_AUTH_TOKEN=...
+export NETLIFY_SITE_ID=...
+npm run web:deploy:nf
+```
+
+`netlify.toml` already says how to build the bundle and where it goes, so connecting
+the repository to Netlify's own Git integration works without any further setting.
 
 Netlify's free tier is the weakest of the bunch: it is credit-based now, 300 credits a
 month, and bandwidth costs 20 credits a gigabyte — so about 15 GB a month before the
 site stops being free. For a bundle of a few hundred kilobytes that is plenty, but it
 is a metered plan where Cloudflare's is not.
 
-The bundle is built for a subpath as well as a root, so it works at
-`https://<user>.github.io/<repo>/` or on any other project site without a rebuild: the
-asset paths, the service worker's scope and the manifest's paths are all relative.
+### Other hosts
+
+Vercel (static), GitLab Pages and Render's static sites all work the same way: build
+command `npm run web:build`, output directory `dist`. A rewrite rule that sends every
+path to `/index.html` is harmless, though the app has no paths of its own.
 
 ---
 

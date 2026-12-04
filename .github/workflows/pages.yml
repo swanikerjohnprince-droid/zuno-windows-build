@@ -1,0 +1,52 @@
+name: Deploy the web build to GitHub Pages
+
+# The desktop app is the repository's reason for existing; the web build is the PWA
+# beside it. Both are built from here — `npm run web:build` is the web bundle, and the
+# desktop build is untouched by this workflow.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deployment at a time. A newer push cancels the run that is still going.
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          # Vite 7 wants Node 20.19 or newer, and 22 is the current LTS.
+          node-version: 22
+          cache: npm
+
+      # `npm install`, not `npm ci`: the committed lockfile is missing optional bundled
+      # dependencies, and `npm ci` refuses to install a lockfile it thinks is out of sync.
+      # This is what the CI workflow does too.
+      - run: npm install --no-audit --no-fund
+      - run: npm run web:build
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: deployment
