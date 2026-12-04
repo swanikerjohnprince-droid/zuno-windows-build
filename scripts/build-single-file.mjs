@@ -31,6 +31,7 @@ import {
   existsSync,
   mkdirSync,
   readdirSync,
+  readFileSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -49,6 +50,27 @@ const { version } = JSON.parse(
     fs.readFile(join(ROOT, "package.json"), "utf8"),
   ),
 );
+
+/**
+ * The version the app itself reports.
+ *
+ * It is written down in two places — the package and the build target — and they
+ * have to agree: the file is named after one, and the app tells people it is the
+ * other. A build that caught the difference would be better than a release that
+ * did not.
+ */
+function appVersion() {
+  const source = readFileSync(join(ROOT, "src", "bridge", "buildTarget.ts"), "utf8");
+  const found = source.match(/BUILD_VERSION\s*=\s*"([^"]+)"/);
+  if (!found) throw new Error("could not find BUILD_VERSION in src/bridge/buildTarget.ts");
+  if (found[1] !== version) {
+    throw new Error(
+      `the app says it is ${found[1]} but package.json says ${version} — `
+        + "change one to match the other before building a release",
+    );
+  }
+  return found[1];
+}
 
 /** The names this build is known by. */
 const PLATFORM = { win32: "windows", darwin: "macos", linux: "linux" }[process.platform];
@@ -88,6 +110,8 @@ async function main() {
   if (!existsSync(join(DIST, "index.html"))) {
     throw new Error("the web bundle is missing — run `npm run web:build` first");
   }
+
+  appVersion();
 
   mkdirSync(BUILD, { recursive: true });
   mkdirSync(RELEASE, { recursive: true });

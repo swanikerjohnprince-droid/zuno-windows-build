@@ -192,10 +192,18 @@ jobs:
           cp "$android_apk" release-assets/Zuno-DJ-Android.apk
           ls -lh release-assets
 
-      - name: Upload assets to v1.4.0 release
+      # The assets go into the release that matches the version in the package.
+      # The release is made if it is not there yet — the one-file app's workflow
+      # makes the same one, and whichever gets there first wins.
+      - name: Upload assets to the release for this version
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload v1.4.0 release-assets/Zuno-DJ-Windows.exe release-assets/Zuno-DJ-Android.apk --repo "${{ github.repository }}" --clobber
+          version=$(node -p "require('./package.json').version")
+          repo="${{ github.repository }}"
+          if ! gh release view "v$version" --repo "$repo" > /dev/null 2>&1; then
+            gh release create "v$version" --repo "$repo" --title "Zuno $version" --generate-notes
+          fi
+          gh release upload "v$version" release-assets/Zuno-DJ-Windows.exe release-assets/Zuno-DJ-Android.apk --repo "$repo" --clobber
 
 # DJ patch build trigger

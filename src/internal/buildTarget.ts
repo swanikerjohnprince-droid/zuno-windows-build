@@ -11,7 +11,7 @@
 export const IS_WEB_BUILD = false;
 
 /** The app version, reported to the release-note and update-checker code. */
-export const BUILD_VERSION = "1.4.0";
+export const BUILD_VERSION = "1.4.1";
 
 /** Where the releases live, and the API that says which one is the newest. */
 export const RELEASES_URL = "https://github.com/noFAYZ/zuno/releases/tag";
