@@ -31,7 +31,10 @@ jobs:
           node-version: 22
           cache: npm
 
-      - run: npm ci
+      # `npm install`, not `npm ci`: the committed lockfile is missing optional bundled
+      # dependencies, and `npm ci` refuses to install a lockfile it thinks is out of sync.
+      # This is what the CI workflow does too.
+      - run: npm install --no-audit --no-fund
       - run: npm run web:build
 
       - uses: actions/upload-pages-artifact@v3
