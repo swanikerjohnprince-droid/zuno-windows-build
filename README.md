@@ -151,6 +151,10 @@ in `.zuno`.
 The browser will offer to install the app as one of its own — its own window, its own
 icon, and the same offline behaviour.
 
+There is a second download for anyone who would rather read the server than run a
+ninety-megabyte binary: `zuno-*-portable.tar.gz`, which is the app and its server in
+a folder, in plain files. It needs Node.js on the machine, and nothing else.
+
 ### Or run it from the source
 
 ```bash

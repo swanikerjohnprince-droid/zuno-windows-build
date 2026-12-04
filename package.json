@@ -22,6 +22,7 @@
     "web:deploy:nf": "npm run web:build && npx --yes netlify-cli@latest deploy --dir=dist --prod",
     "web:deploy:render": "node scripts/deploy-render.mjs",
     "web:build-single": "node scripts/build-single-file.mjs",
+    "web:pack": "node scripts/pack.mjs",
     "web:signin": "node scripts/signin.mjs",
     "web:push-session": "node scripts/push-session.mjs",
     "test:web": "node scripts/run-web-tests.mjs"

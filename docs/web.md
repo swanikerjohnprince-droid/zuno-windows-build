@@ -153,6 +153,11 @@ The app's own state — the YouTube Music session, the tracks downloaded for off
 play, the settings — is kept in the person's home folder, in `.zuno`, so it survives
 the app being moved or deleted.
 
+There is a second download for anyone who would rather read the server than run a
+ninety-megabyte binary: `zuno-*-portable.tar.gz`, which is the app and its server in
+a folder, in plain files you can open and read. It needs Node.js on the machine, and
+nothing else — the server itself has no dependencies at all.
+
 Because the page is served from `127.0.0.1`, it is a secure origin, and the browser
 offers to install it as an app of its own: a window with no address bar, its own icon
 in the taskbar or dock, and the same service worker doing its work offline. It is the
@@ -162,13 +167,14 @@ To build it yourself:
 
 ```sh
 npm run web:build
-npm run web:build-single
+npm run web:build-single   # the one-file app
+npm run web:pack           # the app in a folder, in plain files
 ```
 
 That writes `release/zuno-<version>-<platform>-<arch>`. The build is in
 `scripts/build-single-file.mjs`; it bundles the server into one file with esbuild,
 puts the web bundle inside it as assets, and attaches the whole thing to a copy of
-Node's own executable.
+Node's own executable. The folder version is in `scripts/pack.mjs`.
 
 ### On a phone
 

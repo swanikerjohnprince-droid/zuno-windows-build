@@ -34,14 +34,24 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # The runner labels, not the guesses: `macos-15` is an Apple-silicon
+          # machine, and the Intel one is `macos-26-intel`.
           - os: windows-latest
             label: windows-x64
-          - os: macos-15
-            label: macos-intel
+            files: |
+              release/zuno-*.exe
+          - os: macos-26-intel
+            label: macos-x64
+            files: |
+              release/*.tar.gz
           - os: macos-latest
             label: macos-arm64
+            files: |
+              release/*.tar.gz
           - os: ubuntu-latest
             label: linux-x64
+            files: |
+              release/*.tar.gz
     steps:
       - uses: actions/checkout@v4
 
@@ -58,13 +68,25 @@ jobs:
 
       - run: npm run web:build-single
 
+      # The app in a folder, in plain files, for anyone who would rather read the
+      # server than run a ninety-megabyte binary. It is the same on every system,
+      # so it is built once.
+      - name: Pack the folder version
+        if: matrix.label == 'linux-x64'
+        run: npm run web:pack
+
       # The file knows what it is — the build names it after the machine it was
       # built on — so the name is read rather than assumed.
       - name: What was built
         id: built
         shell: bash
         run: |
-          file=$(ls release/zuno-* | head -n 1)
+          ls -la release/
+          file=$(find release -maxdepth 1 -type f -name 'zuno-*' ! -name '*.tar.gz' ! -name '*.zip' | head -n 1)
+          if [ -z "$file" ]; then
+            echo "::error::no executable was built"
+            exit 1
+          fi
           echo "file-name=$(basename "$file")" >> "$GITHUB_OUTPUT"
           echo "built $(basename "$file")"
 
@@ -79,9 +101,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: zuno-${{ matrix.label }}
-          path: |
-            release/zuno-*
-            *.tar.gz
+          path: ${{ matrix.files }}
           if-no-files-found: error
 
   release:
@@ -97,23 +117,31 @@ jobs:
         with:
           path: artifacts
 
-      - name: Check the tag and the version agree
-        if: startsWith(github.ref, 'refs/tags/v')
+      # A tag says which release this is. Run by hand, it is the release for the
+      # version in the package — the same one a tag would have made.
+      - name: Work out which release this is
+        id: target
         run: |
           version=$(node -p "require('./package.json').version")
-          tag="${GITHUB_REF#refs/tags/v}"
-          if [ "$version" != "$tag" ]; then
-            echo "::error::the tag is $tag but package.json says $version"
-            exit 1
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            tag="$GITHUB_REF_NAME"
+            if [ "$tag" != "v$version" ]; then
+              echo "::error::the tag is $tag but package.json says $version"
+              exit 1
+            fi
+          else
+            tag="v$version"
           fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "the release is $tag"
 
       - name: List what is going in
-        run: ls -la artifacts/*/
+        run: find artifacts -type f -printf "%p  %k KB\n" | sort
 
       # The body is written from the files themselves, so it cannot describe
       # something that is not there.
       - name: Write the release notes
-        if: startsWith(github.ref, 'refs/tags/v')
         run: |
           {
             echo "The Zuno app, as one file."
@@ -122,19 +150,25 @@ jobs:
             echo "inside the file — there is nothing else to install, and nothing is hosted"
             echo "for it to work."
             echo
-            echo "| | |"
+            echo "| File | What to do with it |"
             echo "| --- | --- |"
-            for file in artifacts/*/*; do
+            find artifacts -type f | sort | while read -r file; do
               name=$(basename "$file")
               case "$name" in
                 *.exe)
-                  echo "| Windows | \`$name\` — Windows may ask you to confirm the file is safe, because it is not signed |"
+                  echo "| \`$name\` | **Windows** — double-click it. Windows may ask you to confirm the file is safe, because it is not signed |"
                   ;;
-                *macos*.tar.gz)
-                  echo "| macOS | \`$name\` — unpack it, then right-click \`zuno\` and choose *Open* the first time; it is not notarised |"
+                *macos*arm64*.tar.gz)
+                  echo "| \`$name\` | **macOS, Apple silicon** — unpack it, then right-click \`zuno\` and choose *Open* the first time; it is not notarised |"
+                  ;;
+                *macos*x64*.tar.gz)
+                  echo "| \`$name\` | **macOS, Intel** — unpack it, then right-click \`zuno\` and choose *Open* the first time; it is not notarised |"
                   ;;
                 *linux*.tar.gz)
-                  echo "| Linux | \`$name\` — unpack it and run \`./zuno\` |"
+                  echo "| \`$name\` | **Linux** — unpack it and run \`./zuno\` |"
+                  ;;
+                *portable*.tar.gz)
+                  echo "| \`$name\` | **Any system** — the app in a folder, in plain files you can read. It needs Node.js, and nothing else |"
                   ;;
               esac
             done
@@ -146,11 +180,11 @@ jobs:
           cat release-notes.md
 
       - name: Make the release
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: artifacts/*/*
-          name: Zuno ${{ github.ref_name }}
+          files: artifacts/**/*
+          tag_name: ${{ steps.target.outputs.tag }}
+          name: Zuno ${{ steps.target.outputs.version }}
           body_path: release-notes.md
 
   # A build that is not a release is still worth having — it is how a change is checked
@@ -168,15 +202,20 @@ jobs:
 
       - name: Unpack it
         run: |
-          for file in artifacts/*/*linux*.tar.gz; do
+          for file in $(find artifacts -name '*linux*.tar.gz'); do
             tar -xzf "$file" -C artifacts
           done
           ls -la artifacts
 
       - name: It serves the whole app
         run: |
-          chmod +x artifacts/zuno-*
-          ZUNO_PORT=8799 artifacts/zuno-* &
+          app=$(find artifacts -maxdepth 1 -type f -name 'zuno-*' ! -name '*.tar.gz' | head -n 1)
+          if [ -z "$app" ]; then
+            echo "::error::the archive did not hold the app"
+            exit 1
+          fi
+          chmod +x "$app"
+          ZUNO_PORT=8799 "$app" &
           for _ in $(seq 1 30); do
             if curl -sf http://127.0.0.1:8799/__zuno/health > /dev/null; then break; fi
             sleep 1
