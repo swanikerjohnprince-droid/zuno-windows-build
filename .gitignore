@@ -69,3 +69,8 @@ outputs/*
 docs/*.txt
 docs/*.webp
 docs/zuno.PNG
+
+# Netlify's local link state — where this folder points, and the paths it resolved
+# for this machine. The CLI writes it on every deploy and it is specific to the
+# machine that wrote it.
+.netlify/
