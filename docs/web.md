@@ -182,58 +182,29 @@ Free for public repositories, with a soft cap of 100 GB of traffic a month and a
 ceiling on the published site. A deploy that takes longer than ten minutes is killed,
 which is not a risk here — the build takes about twenty seconds.
 
+The workflow is already in the repository, at `.github/workflows/pages.yml`. It builds
+the web bundle on every push to `main` and publishes it, so the steps are:
+
 1. Push the repository to GitHub.
 2. **Settings → Pages → Source: GitHub Actions**.
-3. Add `.github/workflows/pages.yml`:
+3. Wait for the run, then copy the URL out of the job's summary.
 
-   ```yaml
-   name: Deploy the web build to Pages
-   on:
-     push:
-       branches: [main]
-     workflow_dispatch:
-   permissions:
-     contents: read
-     pages: write
-     id-token: write
-   jobs:
-     build:
-       runs-on: ubuntu-latest
-       steps:
-         - uses: actions/checkout@v4
-         - uses: actions/setup-node@v4
-           with:
-             node-version: 20
-         - run: npm ci
-         - run: npm run web:build
-         - uses: actions/upload-pages-artifact@v3
-           with:
-             path: dist
-     deploy:
-       needs: build
-       runs-on: ubuntu-latest
-       environment:
-         name: github-pages
-         url: ${{ steps.deployment.outputs.page_url }}
-       steps:
-         - uses: actions/deploy-pages@v4
-           id: deployment
-   ```
+The site is served from a subpath — `https://<user>.github.io/<repo>/` — and the web
+build is built for that: the asset paths, the service worker's scope and the manifest's
+paths are all relative, so the same bundle works at the root of a domain or under a
+subpath. `npm run web:build` is all it takes to put the bundle somewhere else.
 
-4. Wait for the run, then copy the URL out of the job's summary.
+The one thing a GitHub Pages site cannot do by itself is reach the companion server: see
+the note on Chrome's local network permission below.
 
-The repository is a single-page app, so add a `404.html` that is a copy of
-`index.html` — GitHub Pages serves it for any path the router does not know:
-
-```sh
-cp dist/index.html dist/404.html
-```
+There is no `404.html` to add: the app has no client-side routes, so every path it
+opens is the one it was served.
 
 ### Other hosts
 
 Netlify, Vercel (static), GitLab Pages and Render's static sites all work the same way:
-build command `npm run web:build`, output directory `dist`, and a rewrite rule that
-sends every path to `/index.html`.
+build command `npm run web:build`, output directory `dist`. A rewrite rule that sends
+every path to `/index.html` is harmless, though the app has no paths of its own.
 
 Netlify's free tier is the weakest of the bunch: it is credit-based now, 300 credits a
 month, and bandwidth costs 20 credits a gigabyte — so about 15 GB a month before the
@@ -271,6 +242,29 @@ the companion server answers it with `Access-Control-Allow-Private-Network: true
 Safari does not make the exception, and Firefox has made it only recently. On those
 browsers, host the server on a machine with a certificate, or serve the frontend from
 the server itself.
+
+### Chrome asks permission before it reaches the server
+
+A page on a public address asking for `http://127.0.0.1:8787` is asking for a device on
+the local network, and Chrome treats it as such. The request is a cross-origin `POST`
+with a JSON body, so it needs a preflight, and Chrome blocks *the preflight* until the
+site is allowed to reach the local network:
+
+```
+net::ERR_BLOCKED_BY_LOCAL_NETWORK_ACCESS_CHECKS
+```
+
+The server answers the preflight correctly — `Access-Control-Allow-Private-Network: true`
+and the rest — but that is no longer enough on its own. Chrome 138 and later ask the
+person first, and the answer is remembered for the site.
+
+So the first time the hosted app talks to the server, the browser may put up a prompt
+about local network access. Say yes. A page served by the server itself never asks,
+because it is already talking to itself.
+
+Headless Chrome says no on its own — there is nobody to answer the prompt — so the
+automated tests cannot see the server from a public address. That is a limit of the
+tests, not of the app: the same page in a real browser finds the server and uses it.
 
 ---
 

@@ -107,7 +107,7 @@ async function callServer<T>(base: string, cmd: string, args: InvokeArgs): Promi
   const contentType = response.headers.get("content-type") ?? "";
   if (!contentType.includes("application/json")) {
     throw new ServerUnreachable(
-      `${base || "this origin"} is not the Zuno companion server (it answered ${response.status} ${contentType || "with no content type"})`,
+      `${base || "this address"} is not the Zuno companion server (it answered ${response.status} ${contentType || "with no content type"})`,
     );
   }
 
@@ -166,11 +166,21 @@ export async function invokeServer<T>(cmd: string, args: InvokeArgs = {}): Promi
       unreachableSince = 0;
       unreachableMessage = "";
       return result;
-    } catch {
+    } catch (fallbackError) {
+      /*
+       * The message has to be about the attempt that actually failed — the loopback one.
+       *
+       * The outer error is the same-origin attempt, which says something unhelpful ("this
+       * origin is not the Zuno companion server") when the real problem is that the
+       * server is not running, or that the browser is not letting the page reach it.
+       */
+      const reason = fallbackError instanceof Error ? fallbackError.message : String(fallbackError);
       unreachableSince = Date.now();
       unreachableMessage =
-        `The Zuno companion server is not reachable (${error.message}). `
-        + "Start it with `npm run web:server`, or run `npm run web` which starts it for you.";
+        `The Zuno companion server is not reachable (${reason}). `
+        + "Start it with `npm run web:server`, or run `npm run web` which starts it for you. "
+        + "If this page is on a public address, your browser may also be blocking access to "
+        + "this machine — allow the site to reach your local network.";
       throw new Error(unreachableMessage);
     }
   }
