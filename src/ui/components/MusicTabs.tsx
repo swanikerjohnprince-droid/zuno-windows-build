@@ -174,6 +174,10 @@ export function MusicTabs({
               }}
               onPointerDown={(event) => {
                 if (event.button !== 0) return;
+                // A finger on a tab should scroll the tab strip, not start a reorder: on a
+                // phone the strip is wider than the screen, so its only way to reach the
+                // last tab is a swipe that begins on a tab.
+                if (event.pointerType === "touch") return;
                 if ((event.target as Element).closest("button")) return;
                 pointerDragRef.current = {
                   pointerId: event.pointerId,

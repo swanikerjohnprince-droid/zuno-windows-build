@@ -153,6 +153,43 @@ async function main() {
     })`);
     console.log(facts);
 
+    // The search sheet, opened from the search bar. It is a full-screen overlay on a phone,
+    // so this is the one place a phone can tell whether it respects the safe area.
+    const search = await client.evaluate(`(() => {
+      const button = document.querySelector('[data-onboarding="search"]');
+      if (!button) return "no search button";
+      button.click();
+      return "opened search";
+    })()`);
+    console.log(search);
+    await wait(900);
+    await client.evaluate(`(() => {
+      const input = document.querySelector('input[type="search"], input[placeholder*="Search"]');
+      if (input) {
+        input.focus();
+        input.value = "billie";
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      return true;
+    })()`);
+    await wait(2500);
+    await shoot(client, "phone-search");
+    const searchFacts = await client.evaluate(`JSON.stringify({
+      inputFont: (() => {
+        const input = document.querySelector('input[type="search"], input[placeholder*="Search"]');
+        return input ? getComputedStyle(input).fontSize : "no input";
+      })(),
+      overlayRight: (() => {
+        const panel = document.querySelector('[role="dialog"]');
+        return panel ? Math.round(panel.getBoundingClientRect().right) : null;
+      })(),
+    })`);
+    console.log("search:", searchFacts);
+    await client.evaluate(`window.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    )`);
+    await wait(700);
+
     // The library drawer, opened from the title bar the way a thumb opens it.
     const opened = await client.evaluate(`(() => {
       const button = document.querySelector('button[aria-label="Open library"]');

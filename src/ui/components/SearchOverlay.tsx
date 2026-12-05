@@ -9,6 +9,7 @@ import { useTrackContextMenu } from "./TrackContextMenu";
 import { isMacOS, primaryModifierLabel } from "../platform";
 import { usePlaylistContextMenu } from "./PlaylistContextMenu";
 import { popupScrimStyle, usePopupBounds } from "../popupBounds";
+import { useHoverCapable } from "@/lib/hooks/use-hover-capable";
 
 const RECENT_SEARCHES_KEY = "yt-music-dock:recent-searches";
 const MAX_RECENT_SEARCHES = 5;
@@ -84,6 +85,8 @@ export function SearchOverlay({
 }: SearchOverlayProps) {
   const { openTrackMenu } = useTrackContextMenu();
   const { openPlaylistMenu, openAlbumMenu } = usePlaylistContextMenu();
+  // A phone has no Enter, Shift or Esc key, so the shortcut legend is three lines of noise.
+  const hasKeyboard = useHoverCapable();
   // In Split Mode the overlay covers only the browse half, never the DJ panel.
   const popupBounds = usePopupBounds();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -513,11 +516,13 @@ export function SearchOverlay({
   </section>
 )}
 
-        <footer className="flex items-center gap-3 px-4 py-2 text-xs text-muted-foreground">
-          <span>Enter search</span>
-          <span>Shift or {primaryModifierLabel} + Enter new tab</span>
-          <span>Esc close</span>
-        </footer>
+        {hasKeyboard && (
+          <footer className="flex items-center gap-3 px-4 py-2 text-xs text-muted-foreground">
+            <span>Enter search</span>
+            <span>Shift or {primaryModifierLabel} + Enter new tab</span>
+            <span>Esc close</span>
+          </footer>
+        )}
       </section>
     </div>
   );
