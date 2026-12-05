@@ -612,3 +612,77 @@ html[data-fx-off~="marquee"] .animate-marquee-vertical {
 }
 
 .mySong { border-radius: 10px; }
+
+/*
+ * ---------------------------------------------------------------------------------------
+ * Phone and tablet baseline.
+ *
+ * These are browser behaviours, not design: things a touch browser does by default that make
+ * a web app feel like a web page — the grey flash on every tap, the page rubber-banding under
+ * a scroll that has reached its end, a double-tap zooming instead of activating, an input
+ * smaller than 16px making iOS zoom the whole viewport on focus.
+ *
+ * The layout itself is decided in React (`useIsPhone` / `useIsNarrow`), not here — the rail
+ * has to leave the flex row and become a slide-over, which is structure, not style.
+ * ---------------------------------------------------------------------------------------
+ */
+
+html {
+  /* Safari paints a translucent grey box over any tapped control, controls included. */
+  -webkit-tap-highlight-color: transparent;
+  /* Safari's automatic text inflation shreds a fixed-size layout in landscape. */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  /* No pull-to-refresh and no scroll chaining: a DJ app that reloads because a finger
+     dragged past the top of the queue is a DJ app that lost its decks. */
+  overscroll-behavior: none;
+}
+
+/* A tap is a click, not the start of a double-tap-to-zoom gesture. */
+button,
+[role="button"],
+a,
+label,
+summary {
+  touch-action: manipulation;
+}
+
+/*
+ * Controls that fade in on hover.
+ *
+ * A tab's close button only appears when the pointer is over its tab, which is a fine
+ * bargain on a desktop and no bargain at all on a phone: there is no hover, so the button
+ * is invisible and the tab cannot be closed. Anything with this class is permanently
+ * visible where hover does not exist.
+ */
+@media (hover: none) {
+  .tab-close {
+    opacity: 1;
+  }
+}
+
+@media (max-width: 767px) {
+  :root {
+    /*
+     * The window furniture is a desktop idea. There is no window to round off on a phone, and
+     * a 14px radius only crops the status bar area, so the app fills the screen square.
+     */
+    --window-radius: 0px;
+    /* A thumb needs a target, and the desktop's 44px strip is one row of a small screen. */
+    --titlebar-height: 48px;
+  }
+
+  /*
+   * iOS zooms the viewport whenever a focused field's text is under 16px, and it does not
+   * zoom back out — the whole app stays magnified with the top of the page cut off. The
+   * utilities on these fields ask for 12px, so this has to outrank them.
+   */
+  input:not([type="range"]):not([type="checkbox"]):not([type="radio"]),
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+}

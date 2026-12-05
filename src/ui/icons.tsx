@@ -75,6 +75,8 @@ export { DocumentTextIcon as LogFileIcon } from "@solar-icons/react/linear/docum
 export { Home2Icon as HomeIcon } from "@solar-icons/react/linear/home-2";
 export { Home2Icon as HomeActiveIcon } from "@solar-icons/react/bold/home-2";
 export { SidebarMinimalisticIcon as QueuePanelIcon } from "@solar-icons/react/linear/sidebar-minimalistic";
+// The library rail's way in on a phone, where the rail itself is a slide-over.
+export { HamburgerMenuIcon as MenuIcon } from "@solar-icons/react/linear/hamburger-menu";
 export { MagnifierIcon as SearchIcon } from "@solar-icons/react/linear/magnifier";
 export { CompassIcon } from "@solar-icons/react/linear/compass";
 export { RadioIcon } from "@solar-icons/react/linear/radio";

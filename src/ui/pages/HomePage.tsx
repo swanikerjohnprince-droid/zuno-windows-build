@@ -11,10 +11,12 @@ import { PickCard } from "../components/PickCard";
 import { TrackArtwork } from "../components/TrackArtwork";
 import { useTrackContextMenu } from "../components/TrackContextMenu";
 import { HomeDestinations, type HomeDestinationHandlers } from "../components/HomeDestinations";
+import { InstallBanner } from "../components/InstallBanner";
 import { ArtistLinks } from "../components/ArtistLinks";
 import { usePlayHistory } from "../../player/playHistory";
 import { useMadeForYouVisible } from "../settings/homeSections";
 import { AlbumGridSkeleton, PickCardSkeleton, TrackRowSkeleton } from "../components/Skeleton";
+import { useIsPhone } from "@/lib/hooks/use-media-query";
 
 const FALLBACK_QUERIES = [
   "new music",
@@ -137,6 +139,14 @@ export function HomePage({
 }: HomePageProps) {
   const { openTrackMenu } = useTrackContextMenu();
   const showMadeForYou = useMadeForYouVisible();
+  /*
+   * The picks carousel is a physical object — cards on the inside of a cylinder, edge items
+   * receding, five of them across a wide stage. At 390px there is room for about one and a
+   * half, so the arc reads as cards falling off both edges rather than as a shelf. A phone
+   * gets a plain horizontal snap row instead: the same cards, one full card plus a hint of
+   * the next, which is the shape a thumb already knows.
+   */
+  const isPhone = useIsPhone();
   const recentlyPlayed = useMemo(
     () => libraryState.library?.recentlyPlayed ?? EMPTY_TRACKS,
     [libraryState.library],
@@ -270,6 +280,35 @@ export function HomePage({
     }, 720);
   };
 
+  /*
+   * One array of slides, used by both the carousel and the phone row. A real array rather
+   * than a fragment: `CylinderCarousel` walks its children with `Children.toArray`, which
+   * flattens an array but does not reach inside a Fragment — a Fragment counted as a single
+   * slide holding all twelve cards, which block-flowed vertically inside that one slot.
+   */
+  const pickSlides = isLoadingSuggestions
+    ? Array.from({ length: PICKS_SKELETON_COUNT }, (_, index) => (
+        <PickCardSkeleton key={index} />
+      ))
+    : [
+        <DiceCard
+          key="dice"
+          tracks={surpriseSuggestions}
+          isSpinning={isSurpriseSpinning}
+          onClick={playSurprise}
+        />,
+        ...topSuggestions.map((track) => (
+          <PickCard
+            key={track.id}
+            artworkUrl={track.artworkUrl}
+            title={track.title}
+            subtitle={track.artist}
+            onContextMenu={(event) => openTrackMenu(event, track)}
+            onSelect={() => playTrack(track, suggestions)}
+          />
+        )),
+      ];
+
   const madeForYouSection = (
     <section
       className={`${"flex flex-col gap-3 overflow-y-visible"} ${
@@ -293,54 +332,40 @@ export function HomePage({
         gets the same `ResizeObserver`-driven sizing, curve and taper — just measured for the
         content that is actually there.
       */}
-      <CylinderCarousel
-        key={isLoadingSuggestions ? "skeleton" : "content"}
-        itemSize={PICKS_ITEM_SIZE}
-        height={PICKS_STAGE_HEIGHT}
-        visibleItems={PICKS_VISIBLE_ITEMS}
-        itemAspect={PICKS_ASPECT}
-        arc={PICKS_ARC}
-        /*
-          Convex, not the default concave: a shelf of picks wants its hero in the middle
-          where the eye already is. Concave puts the *largest* cards at the container edge,
-          which is exactly where they get clipped — the biggest, loudest items end up half
-          cut off while the centre of attention holds the smallest one.
-        */
-        minScale={PICKS_MIN_SCALE}
-        variant="convex"
-        className="-mx-4 cursor-grab active:cursor-grabbing overflow-x-clip overflow-y-visible"
-      >
-        {isLoadingSuggestions ? (
-          Array.from({ length: PICKS_SKELETON_COUNT }, (_, index) => (
-            <PickCardSkeleton key={index} />
-          ))
-        ) : (
+      {isPhone ? (
+        <div
+          className="-mx-2 flex snap-x snap-mandatory gap-3 overflow-x-auto px-2 pb-1"
+          // The cards carry their own rounded corners and shadows; a scrollbar under them on
+          // an Android phone is a grey line across the shelf.
+          style={{ scrollbarWidth: "none" }}
+        >
+          {pickSlides.map((slide, index) => (
+            <div key={index} className="h-56 w-[10.5rem] shrink-0 snap-start">
+              {slide}
+            </div>
+          ))}
+        </div>
+      ) : (
+        <CylinderCarousel
+          key={isLoadingSuggestions ? "skeleton" : "content"}
+          itemSize={PICKS_ITEM_SIZE}
+          height={PICKS_STAGE_HEIGHT}
+          visibleItems={PICKS_VISIBLE_ITEMS}
+          itemAspect={PICKS_ASPECT}
+          arc={PICKS_ARC}
           /*
-           * A real array, not a `<>Fragment</>` — `CylinderCarousel` walks its children with
-           * `Children.toArray`, which flattens an array but does not reach inside a Fragment.
-           * A Fragment here counted as a single slide holding all twelve cards, which block-
-           * flowed vertically inside that one slot instead of taking one slide each.
-           */
-          [
-            <DiceCard
-              key="dice"
-              tracks={surpriseSuggestions}
-              isSpinning={isSurpriseSpinning}
-              onClick={playSurprise}
-            />,
-            ...topSuggestions.map((track) => (
-              <PickCard
-                key={track.id}
-                artworkUrl={track.artworkUrl}
-                title={track.title}
-                subtitle={track.artist}
-                onContextMenu={(event) => openTrackMenu(event, track)}
-                onSelect={() => playTrack(track, suggestions)}
-              />
-            )),
-          ]
-        )}
-      </CylinderCarousel>
+            Convex, not the default concave: a shelf of picks wants its hero in the middle
+            where the eye already is. Concave puts the *largest* cards at the container edge,
+            which is exactly where they get clipped — the biggest, loudest items end up half
+            cut off while the centre of attention holds the smallest one.
+          */
+          minScale={PICKS_MIN_SCALE}
+          variant="convex"
+          className="-mx-4 cursor-grab active:cursor-grabbing overflow-x-clip overflow-y-visible"
+        >
+          {pickSlides}
+        </CylinderCarousel>
+      )}
       {isLoadingSuggestions && <span className="sr-only" role="status">Loading suggestions</span>}
 
     </section>
@@ -348,13 +373,23 @@ export function HomePage({
 
   return (
     <div className="flex flex-col gap-8">
+      <InstallBanner />
+
       {libraryState.status === "signed-out" && (
-        <section className="flex items-center justify-between gap-4 rounded-xl bg-card/60 px-4 py-3 text-sm text-muted-foreground">
+        <section
+          className={`flex gap-4 rounded-xl bg-card/60 px-4 py-3 text-sm text-muted-foreground ${
+            isPhone ? "flex-col items-start gap-2" : "items-center justify-between"
+          }`}
+        >
           <div>
-            <h1>You&apos;re not signed in</h1>
+            <h1 className={isPhone ? "text-2xl" : undefined}>You&apos;re not signed in</h1>
             <p>Sign in to access your history, playlists, and albums.</p>
           </div>
-          <button type="button" onClick={() => void onSignIn()}>
+          <button
+            type="button"
+            className="shrink-0 whitespace-nowrap rounded-full bg-primary px-4 py-1.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            onClick={() => void onSignIn()}
+          >
             Sign in
           </button>
         </section>

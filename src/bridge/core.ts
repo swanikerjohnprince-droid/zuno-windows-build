@@ -19,7 +19,7 @@
 
 import { cacheClear, cacheGet, cacheSet, cacheSetMaxBytes, cacheStats } from "./webCache";
 import { ensureServerEventStream } from "./event";
-import { LOCAL_SERVER_BASE, rememberServerBase, serverBase, SERVER_ACCESS_KEY } from "./serverOrigin";
+import { LOCAL_SERVER_BASE, rememberServerBase, serverBase, serverKey } from "./serverOrigin";
 import type { FileSystemDirectoryHandle, FileSystemFileHandle, FileSystemHandle } from "./fileSystemAccess";
 import type { RustAudioSource } from "../datasource/types";
 import {
@@ -79,6 +79,9 @@ let unreachableMessage = "";
 
 /** Calls one command on one server. */
 async function callServer<T>(base: string, cmd: string, args: InvokeArgs): Promise<T> {
+  // Read once per request: a `localStorage` read is synchronous, and the settings pane can
+  // change the key while a request is in flight.
+  const key = serverKey();
   let response: Response;
   try {
     response = await fetch(`${base}/__zuno/ipc`, {
@@ -87,7 +90,7 @@ async function callServer<T>(base: string, cmd: string, args: InvokeArgs): Promi
         "content-type": "application/json",
         // A server on the internet asks for a key. A server on this machine does not,
         // and ignores the header if it is sent.
-        ...(SERVER_ACCESS_KEY ? { "x-zuno-key": SERVER_ACCESS_KEY } : {}),
+        ...(key ? { "x-zuno-key": key } : {}),
       },
       body: JSON.stringify({ cmd, args }),
     });

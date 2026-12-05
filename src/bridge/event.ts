@@ -17,7 +17,7 @@
  * posting context, so there is no double-delivery.
  */
 
-import { serverBase, SERVER_ACCESS_KEY } from "./serverOrigin";
+import { serverBase, serverKey } from "./serverOrigin";
 
 export type UnlistenFn = () => void;
 
@@ -123,7 +123,7 @@ function startServerEventStream(): void {
   //
   // An `EventSource` cannot send a header of its own, so a server that asks for a key
   // gets it in the query string — the one endpoint where that is allowed.
-  const key = SERVER_ACCESS_KEY;
+  const key = serverKey();
   const address = `${serverBase()}/__zuno/events${key ? `?key=${encodeURIComponent(key)}` : ""}`;
   const source = new EventSource(address);
   const forward = (event: MessageEvent) => {

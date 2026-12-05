@@ -32,6 +32,9 @@ import { FloatingPanel } from "./FloatingPanel";
 import { NotificationsPanel } from "./NotificationsPanel";
 import { useToolbarItemVisible } from "../settings/toolbarItems";
 import { motion } from "motion/react";
+import { useIsPhone } from "@/lib/hooks/use-media-query";
+import { MenuIcon } from "@/ui/icons";
+import { IS_WEB_BUILD } from "@/internal/buildTarget";
 import appIcon from "../../../assets/img/Logo.png";
 
 interface TitleBarProps {
@@ -55,6 +58,8 @@ interface TitleBarProps {
   onToggleSplitMode?: () => void;
   onToggleSplitOrientation?: () => void;
   onboardingFirstTabId?: string;
+  /** Opens the phone's library drawer. Absent in the desktop layout, where the rail is inline. */
+  onOpenLibrary?: () => void;
 }
 
 const ACCOUNT_PANEL_ITEM =
@@ -85,6 +90,7 @@ export function TitleBar({
   onToggleSplitMode,
   onToggleSplitOrientation,
   onboardingFirstTabId,
+  onOpenLibrary,
 }: TitleBarProps) {
   const appWindow = getCurrentWindow();
   const libraryState = useLibrarySelector(
@@ -111,6 +117,14 @@ export function TitleBar({
   const nativeWindowControls = useNativeWindowControls();
   const windowsStyleWindowControls = useWindowsStyleWindowControls();
   const forceWindowControls = useForceWindowControls();
+  /*
+   * On a phone the title bar is the whole chrome budget: 390px has to carry the way into the
+   * library, the logo, the tab strip, the DJ switch, settings and the account. So it drops the
+   * things that are desktop ideas — the split view, the integration toggles, the window
+   * buttons — rather than letting flex quietly clip them off the right edge, which is what it
+   * did before (the account avatar was simply not on screen).
+   */
+  const isPhone = useIsPhone();
   // On Linux, window management belongs to the compositor. Tiling compositors (niri, sway,
   // hyprland, …) have no minimize at all and draw nothing, so app buttons would be dead
   // weight; desktops like GNOME/KDE get the custom buttons so close/minimize stay reachable.
@@ -120,7 +134,9 @@ export function TitleBar({
     isTilingWindowManager,
     () => false,
   );
-  const showCustomWindowControls = !nativeWindowControls
+  // There is no window to minimize, maximize or close in a browser tab, so the web build
+  // never draws the buttons — a phone hiding them for space happened to hide the same bug.
+  const showCustomWindowControls = !IS_WEB_BUILD && !nativeWindowControls && !isPhone
     && (!isLinux || !tilingWindowManager || forceWindowControls);
   const discordEnabled = useDiscordPresenceEnabled();
   const lastFmEnabled = useLastFmScrobblingEnabled();
@@ -137,7 +153,7 @@ export function TitleBar({
     startY: number;
   } | null>(null);
   const suppressHomeClickRef = useRef(false);
-  const hideHomeText = sidebarWidth <= 120;
+  const hideHomeText = isPhone || sidebarWidth <= 120;
 
   const startWindowDrag = async () => {
     try {
@@ -179,14 +195,23 @@ export function TitleBar({
   };
 
   return (
-    <div className="relative z-30 flex h-[var(--titlebar-height)] shrink-0 items-stretch bg-background">
+    <div
+      className="relative z-30 flex h-[var(--titlebar-height)] shrink-0 items-stretch bg-background"
+      style={{
+        // A notch or a status bar must not sit on top of the tab strip. Both are zero on a
+        // desktop, so this is the same box there.
+        height: "calc(var(--titlebar-height) + env(safe-area-inset-top, 0px))",
+        paddingTop: "env(safe-area-inset-top, 0px)",
+      }}
+    >
       <button
         type="button"
-        style={{ width: `${sidebarWidth}px` }}
+        style={isPhone ? undefined : { width: `${sidebarWidth}px` }}
         className={cn(
           "flex shrink-0 items-center gap-1 px-4 text-sm font-bold  transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset",
           isHomeActive ? "text-primary" : "text-muted-foreground hover:text-foreground",
           hideHomeText && "justify-center gap-0 px-0",
+          isPhone && "w-12",
         )}
         onClick={() => {
           if (suppressHomeClickRef.current) {
@@ -241,6 +266,17 @@ export function TitleBar({
         {!hideHomeText && <h3 >zuno_</h3>}
       </button>
 
+      {isPhone && onOpenLibrary && (
+        <button
+          type="button"
+          onClick={onOpenLibrary}
+          aria-label="Open library"
+          className="grid w-11 shrink-0 place-items-center text-muted-foreground transition-colors active:text-foreground"
+        >
+          <MenuIcon size={20} aria-hidden="true" />
+        </button>
+      )}
+
       <MusicTabs
         tabs={tabs}
         activeTabId={activeTabId}
@@ -270,7 +306,7 @@ export function TitleBar({
         chrome the window buttons disappear but these still belong here.
       */}
       <div className="flex shrink-0 items-center gap-1 pl-2 pr-1" aria-label="App actions">
-        {onToggleSplitMode && (
+        {onToggleSplitMode && !isPhone && (
           <Tooltip side="bottom" content={isSplitMode ? "Exit split view" : "Open split view"}>
             <button
               type="button"
@@ -321,11 +357,11 @@ export function TitleBar({
           toggle rather than only a setting buried in a panel. Dimmed when off so the current
           state reads at a glance without a label.
         */}
-        {notificationsVisible && (
+        {!isPhone && notificationsVisible && (
           <NotificationsPanel signedIn={libraryState.status === "ready"} />
         )}
-        {downloadsVisible && <DownloadsPanel onOpenDownloads={onOpenDownloads} />}
-        {discordVisible && (
+        {!isPhone && downloadsVisible && <DownloadsPanel onOpenDownloads={onOpenDownloads} />}
+        {!isPhone && discordVisible && (
         <Tooltip
           side="bottom"
           content={discordEnabled ? "Discord presence on" : "Discord presence off"}
@@ -350,7 +386,7 @@ export function TitleBar({
           </Button>
         </Tooltip>
         )}
-        {lastFmVisible && (
+        {!isPhone && lastFmVisible && (
         <Tooltip
           side="bottom"
           content={lastFmEnabled ? "Last.fm scrobbling on" : "Last.fm scrobbling off"}
@@ -375,7 +411,7 @@ export function TitleBar({
           </Button>
         </Tooltip>
         )}
-        {ytMusicVisible && (
+        {!isPhone && ytMusicVisible && (
         <Tooltip
           side="bottom"
           content={
@@ -407,7 +443,7 @@ export function TitleBar({
         </Tooltip>
         )}
 
-        {githubVisible && (
+        {!isPhone && githubVisible && (
         <Tooltip side="bottom" content="Source on GitHub">
           <Button
             variant='ghost'
@@ -449,14 +485,15 @@ export function TitleBar({
                 aria-expanded={isAccountPanelOpen}
                 aria-label={isSignedIn ? `Account: ${account?.name || "YouTube Music"}` : "Sign in"}
                 className={cn(
-                  "ml-0.5 grid size-7 place-items-center rounded-full transition-shadow",
+                  "ml-0.5 grid place-items-center rounded-full transition-shadow",
+                  isPhone ? "size-9" : "size-7",
                   "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
                   isAccountPanelOpen && "ring-1 ring-border",
                 )}
               >
                 <AccountAvatar
                   artworkUrl={isSignedIn ? account?.artworkUrl : undefined}
-                  className="size-7"
+                  className={isPhone ? "size-8" : "size-7"}
                   iconSize={15}
                 />
               </button>

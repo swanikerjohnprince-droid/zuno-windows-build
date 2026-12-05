@@ -198,6 +198,8 @@ import {
 import { isLinux, isTilingWindowManager, subscribeTilingWindowManager } from "../platform";
 import { GITHUB_NEW_ISSUE_URL, GITHUB_REPOSITORY_URL } from "../links";
 import { AccountAvatar, AccountSwitcher, AddGoogleAccountButton, GoogleAccountSwitcher } from "../components/AccountSwitcher";
+import { CompanionServerSettings } from "../components/CompanionServerSettings";
+import { isAndroidDevice, isIosDevice } from "../install";
 import {
   AUDIO_QUALITY_LABELS,
   setDownloadQuality,
@@ -1318,20 +1320,35 @@ export function SettingsPage({
               )}
 
               {/* The web build can be put on a machine as a file. The desktop build is
-                  already that file, so it has nothing to offer here. */}
+                  already that file, so it has nothing to offer here.
+
+                  What to offer depends on where this is being read: a Windows user wants the
+                  executable, an Android user wants the APK, and an iPhone cannot install a
+                  file at all — it installs the page, so it gets the two taps written out. */}
               {IS_WEB_BUILD && (
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <span className={cn(SETTING_LABEL, "min-w-0 flex-1")}>
-                    <strong>Get the app</strong>
-                    <span>
-                      One file, with the server inside it. Nothing to install, nothing hosted.
-                    </span>
+                    <strong>{isIosDevice() ? "Install on this device" : "Get the app"}</strong>
+                    {isIosDevice() ? (
+                      <span>
+                        In Safari, tap Share, then <b>Add to Home Screen</b>. It opens full
+                        screen with its own icon.
+                      </span>
+                    ) : (
+                      <span>
+                        {isAndroidDevice()
+                          ? "The native Android build, or install this page from Chrome."
+                          : "One file, with the server inside it. Nothing to install, nothing hosted."}
+                      </span>
+                    )}
                   </span>
-                  <ExternalLinkButton
-                    label="Open the downloads"
-                    url={RELEASES_PAGE_URL}
-                    className="px-4 py-2"
-                  />
+                  {!isIosDevice() && (
+                    <ExternalLinkButton
+                      label={isAndroidDevice() ? "Open the Android downloads" : "Open the downloads"}
+                      url={RELEASES_PAGE_URL}
+                      className="px-4 py-2"
+                    />
+                  )}
                 </div>
               )}
 
@@ -1356,6 +1373,8 @@ export function SettingsPage({
 
       {activeTab === "system" && (
         <div className="flex flex-col gap-5" role="tabpanel" aria-label="Library settings">
+          <CompanionServerSettings />
+
           <section className={SETTINGS_CARD} aria-labelledby="library-local-title">
             <SettingsCardHeader
               title="Local music"

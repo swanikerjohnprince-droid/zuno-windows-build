@@ -505,6 +505,11 @@ export default function App() {
   );
   const [nextTabId, setNextTabId] = useState(() => initialTabState.nextTabId);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
+  /**
+   * The library drawer on a phone. The desktop keeps the rail inline in `Layout`, so this
+   * never opens there — the button that drives it only renders below the phone breakpoint.
+   */
+  const [isLibraryOpen, setIsLibraryOpen] = useState(false);
   /*
    * The sidebar is a fixed icon rail. 72px sits below the Sidebar's own text-hide threshold,
    * so every row renders as artwork only and explains itself through a tooltip on hover.
@@ -2272,7 +2277,7 @@ useEffect(() => {
       webview there, so this edge would just be a stray line under the OS title bar.
     */}
     <div
-      className={`relative flex h-screen flex-col overflow-hidden rounded-[var(--window-radius)] ${
+      className={`relative flex h-dvh flex-col overflow-hidden rounded-[var(--window-radius)] ${
         nativeWindowControls ? "" : "border border-border ring-1 ring-inset ring-[var(--window-edge)]"
       }`}
     >
@@ -2313,6 +2318,7 @@ useEffect(() => {
           )
         }
         onboardingFirstTabId={onboardingStep ? onboardingFirstTabId : undefined}
+        onOpenLibrary={() => setIsLibraryOpen(true)}
       />
       )}
 
@@ -2356,6 +2362,9 @@ useEffect(() => {
           rightPanel={!isSplitMode && isQueuePanelOpen ? (
             <QueuePanel onClose={() => setIsQueuePanelOpen(false)} />
           ) : undefined}
+          onCloseRightPanel={() => setIsQueuePanelOpen(false)}
+          isLibraryOpen={isLibraryOpen}
+          onCloseLibrary={() => setIsLibraryOpen(false)}
         >
 {/* <ExpandedPlayerBar 
         isOpen={isExpandedPlayerBar} 

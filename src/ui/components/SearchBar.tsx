@@ -2,6 +2,7 @@ import { Button } from "@/components/motion/button";
 import { Tooltip } from "@/components/motion/tooltip";
 import { ArrowLeftIcon, ArrowRightIcon, SearchIcon } from "@/ui/icons";
 import { primaryModifierLabel } from "../platform";
+import { useHoverCapable } from "@/lib/hooks/use-hover-capable";
 
 interface SearchBarProps {
   onOpen: () => void;
@@ -19,6 +20,9 @@ export function SearchBar({
   onForward,
 }: SearchBarProps) {
   const showBackButton = canGoBack || canGoForward;
+  // A phone has no keyboard to press the shortcut with, and the badge costs the search
+  // placeholder about a third of a 390px bar.
+  const hasKeyboard = useHoverCapable();
 
   return (
     <div className="flex items-center gap-2 max-w-3xl mx-auto">
@@ -58,9 +62,11 @@ export function SearchBar({
       >
         <SearchIcon size={17} className="shrink-0" />
         <span className="truncate">Search artists, songs, playlists, and albums</span>
-        <kbd className="ml-auto shrink-0 rounded bg-background/60 px-1.5 py-0.5 font-sans text-xs text-muted-foreground">
-          {primaryModifierLabel} Space
-        </kbd>
+        {hasKeyboard && (
+          <kbd className="ml-auto shrink-0 rounded bg-background/60 px-1.5 py-0.5 font-sans text-xs text-muted-foreground">
+            {primaryModifierLabel} Space
+          </kbd>
+        )}
       </button>
     </div>
   );

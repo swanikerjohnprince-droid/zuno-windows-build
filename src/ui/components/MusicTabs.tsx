@@ -223,7 +223,7 @@ export function MusicTabs({
               {canCloseTab && (
                 <button
                   type="button"
-                  className="-mr-1 shrink-0 rounded-full p-0.5 text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover:opacity-100"
+                  className="tab-close -mr-1 shrink-0 rounded-full p-1.5 text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover:opacity-100"
                   onClick={(e) => {
                     e.stopPropagation();
                     onCloseTab(tab.id);

@@ -155,6 +155,19 @@ There is a second download for anyone who would rather read the server than run 
 ninety-megabyte binary: `zuno-*-portable.tar.gz`, which is the app and its server in
 a folder, in plain files. It needs Node.js on the machine, and nothing else.
 
+### On a phone or tablet
+
+The same web app installs from the hosted copy — open the page, then **Add to Home Screen**
+on iPhone and iPad (in Safari) or **Install** on Android (in Chrome). Zuno gets its own
+icon and opens full screen with no browser chrome.
+
+A phone cannot run the companion server itself, so an installed app there needs one running
+somewhere it can reach, set under **Settings → Library → Companion server**. Android also
+has a native build, `Zuno-DJ-Android.apk`, which carries its own engine and needs no server.
+
+Step-by-step instructions for every device are in
+**[`docs/install.md`](docs/install.md)**.
+
 ### Or run it from the source
 
 ```bash

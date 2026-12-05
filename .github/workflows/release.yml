@@ -168,6 +168,12 @@ jobs:
     needs: [build-windows, build-android]
 
     steps:
+      # The upload step reads the version out of package.json, so this job needs the repo
+      # too — without it `require('./package.json')` throws and the job dies before it can
+      # attach either asset to the release.
+      - name: Check out repository
+        uses: actions/checkout@v4
+
       - name: Download Windows build
         uses: actions/download-artifact@v4
         with:

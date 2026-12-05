@@ -15,6 +15,7 @@ import {
   useCompactPlayerBar,
   useExtraPlayerControlsAlwaysVisible,
 } from "../../settings/playerControls";
+import { useIsNarrow } from "@/lib/hooks/use-media-query";
 
 interface PlayerBarProps {
   onToggleLyrics: () => void;
@@ -144,6 +145,17 @@ export function PlayerBar({ onToggleLyrics, onToggleQueue, isQueueOpen, onConnec
 
   const extraControlsAlwaysVisible = useExtraPlayerControlsAlwaysVisible();
   const compactPlayerBar = useCompactPlayerBar();
+  /*
+   * Below 640px the three-column bar does not fit. The centre column wants ~190px for the
+   * transport, the left wants the artwork and a title, and the right wanted five 32px controls
+   * — 176px on its own — out of the 358px left after padding. What was on screen was the
+   * transport and a title clipped to three characters.
+   *
+   * So the narrow bar stacks instead: track and its own controls on one line, the seek bar
+   * across the full width beneath, the transport centred under that. Same components, three
+   * rows instead of one — which on a phone is the shape every music player has.
+   */
+  const isNarrow = useIsNarrow();
 
 
 
@@ -179,33 +191,53 @@ export function PlayerBar({ onToggleLyrics, onToggleQueue, isQueueOpen, onConnec
       </AnimatePresence>
 
       <div
-        className="group/playerbar flex shrink-0 flex-col gap-1 bg-background px-4 pb-3 pt-2"
+        className={cn(
+          "group/playerbar flex shrink-0 flex-col bg-background",
+          isNarrow
+            ? "gap-0.5 px-3 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
+            : "gap-1 px-4 pb-3 pt-2",
+        )}
         onClick={handlePlayerBarClick}
       >
         {/* Expanded: the seek bar spans the full bar above everything. */}
-        {!compactPlayerBar && <SeekBar />}
+        {!isNarrow && !compactPlayerBar && <SeekBar />}
 
-        <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-4">
-          <div className="min-w-0">
+        <div
+          className={cn(
+            isNarrow
+              ? "flex items-center gap-2"
+              : "grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-4",
+          )}
+        >
+          <div className={cn("min-w-0", isNarrow && "flex-1")}>
             <TrackInfo />
           </div>
 
           {/* Compact: the seek bar tucks under the controls, in the centre column only, so
               the bar keeps one row of height and the transport stays the anchor. */}
-          <div className="flex flex-col items-center gap-1">
-            <PlaybackControls extraControlsAlwaysVisible={extraControlsAlwaysVisible} />
-            {compactPlayerBar && (
-              <div className="w-full min-w-[22rem]">
-                <SeekBar />
-              </div>
-            )}
-          </div>
+          {!isNarrow && (
+            <div className="flex flex-col items-center gap-1">
+              <PlaybackControls extraControlsAlwaysVisible={extraControlsAlwaysVisible} />
+              {compactPlayerBar && (
+                <div className="w-full min-w-[22rem]">
+                  <SeekBar />
+                </div>
+              )}
+            </div>
+          )}
 
-          <div className="flex min-w-0 items-center justify-end gap-1">
+          <div
+            className={cn(
+              "flex min-w-0 items-center justify-end gap-1",
+              isNarrow && "shrink-0 gap-0.5",
+            )}
+          >
             <div
               className={cn(
-                "flex items-center gap-1 transition-opacity",
+                "flex items-center gap-1",
+                isNarrow && "gap-0.5",
                 !extraControlsAlwaysVisible &&
+                  !isNarrow &&
                   "opacity-0 focus-within:opacity-100 group-hover/playerbar:opacity-100",
               )}
             >
@@ -232,6 +264,21 @@ export function PlayerBar({ onToggleLyrics, onToggleQueue, isQueueOpen, onConnec
             <VolumeControl />
           </div>
         </div>
+
+        {/*
+          The narrow bar's own rows. The transport is a second instance rather than the same
+          one moved, because the desktop arrangement puts it in the grid's centre column and
+          this one has to be centred under a full-width seek bar — and only one of the two is
+          ever mounted, so the duplicate costs nothing.
+        */}
+        {isNarrow && (
+          <>
+            <SeekBar />
+            <div className="flex items-center justify-center pb-0.5">
+              <PlaybackControls extraControlsAlwaysVisible={extraControlsAlwaysVisible} />
+            </div>
+          </>
+        )}
       </div>
     </>
   );

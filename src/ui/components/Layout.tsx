@@ -1,10 +1,12 @@
 import { ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { cn } from "@/lib/utils";
+import { useIsPhone } from "@/lib/hooks/use-media-query";
 import { SearchBar } from "./SearchBar";
 import { TrackArtwork } from "./TrackArtwork";
 import { useAmbientArtwork } from "../stores/ambientArtworkStore";
 import { Sidebar } from "./Sidebar";
+import { CloseIcon } from "../icons";
 import type { Album, Playlist } from "../../datasource/types";
 
 interface LayoutProps {
@@ -28,6 +30,17 @@ interface LayoutProps {
   splitOrientation?: "vertical" | "horizontal";
   splitPanel?: ReactNode;
   onRightPanelWidthChange?: (width: number) => void;
+  /**
+   * The library rail as a slide-over, for phones.
+   *
+   * Above the phone breakpoint the rail is part of the layout and these do nothing; below it
+   * the rail is taken out of the row entirely — at 390px it was claiming 240 of those pixels,
+   * leaving the page itself 116px wide — and opens over the content instead.
+   */
+  isLibraryOpen?: boolean;
+  onCloseLibrary?: () => void;
+  /** Closes the queue slide-over on a phone; the panel keeps its own button on the desktop. */
+  onCloseRightPanel?: () => void;
   /**
    * Identifies which page is currently in the scroll root — the same string `App` keys the page
    * content on. `children` swap out under one persistent scroll container (see `pageContentRef`
@@ -63,8 +76,12 @@ export function Layout({
   splitOrientation = "vertical",
   splitPanel,
   scrollKey,
+  isLibraryOpen = false,
+  onCloseLibrary,
+  onCloseRightPanel,
 }: LayoutProps) {
   const ambientArtwork = useAmbientArtwork();
+  const isPhone = useIsPhone();
   const pageContentRef = useRef<HTMLDivElement>(null);
   /** One entry per `scrollKey` ever visited this session. Ephemeral on purpose — a browser tab
    *  does not persist scroll across a reload either, and it would go stale against content that
@@ -256,7 +273,7 @@ export function Layout({
      
 
       <div className="relative flex min-h-0 min-w-0 flex-1">
-        {!hideSidebar && (
+        {!hideSidebar && !isPhone && (
           <Sidebar
             width={sidebarWidth}
             onWidthChange={onSidebarWidthChange}
@@ -266,7 +283,12 @@ export function Layout({
         )}
         {/* No backdrop-blur: `bg-background` is fully opaque, so a backdrop filter here costs a
             composited layer and a blur pass to render something nothing can see through. */}
-        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col gap-3 px-4 pt-3 bg-background rounded-tl-lg">
+        <div
+          className={cn(
+            "relative flex min-h-0 min-w-0 flex-1 flex-col bg-background rounded-tl-lg",
+            isPhone ? "gap-2 px-2 pt-2" : "gap-3 px-4 pt-3",
+          )}
+        >
           {/*
             Ambient wash for the page beneath. Rendered here rather than inside the page so
             it can start at the very top of the column — behind the search bar — instead of
@@ -315,7 +337,7 @@ export function Layout({
                 ref={pageContentRef}
                 className={cn(
                   "h-full overflow-y-auto overscroll-contain rounded-xl ",
-                  fullBleedContent ? "p-0" : "p-4",
+                  fullBleedContent ? "p-0" : isPhone ? "p-2" : "p-4",
                 )}
                 data-page-scroll-root
               >
@@ -434,7 +456,37 @@ export function Layout({
         </div>
 
  <AnimatePresence initial={false}>
-              {rightPanel && (
+              {rightPanel && isPhone && (
+                <>
+                  {/*
+                    On a phone the queue cannot be a column: 340 of 390 pixels leaves the page
+                    a sliver. It slides over the content instead, and the backdrop is the way
+                    out for anyone who does not look for the panel's own close button.
+                  */}
+                  <motion.div
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 0.15 }}
+                    className="fixed inset-0 z-40 bg-black/60"
+                    onClick={onCloseRightPanel}
+                    aria-hidden="true"
+                  />
+                  <motion.div
+                    initial={{ x: "100%" }}
+                    animate={{ x: 0 }}
+                    exit={{ x: "100%" }}
+                    transition={{ type: "spring", stiffness: 420, damping: 40 }}
+                    className="fixed inset-y-0 right-0 z-40 w-[min(22rem,92vw)] overflow-hidden bg-card shadow-2xl"
+                    style={{ paddingTop: "env(safe-area-inset-top, 0px)" }}
+                    role="dialog"
+                    aria-label="Queue"
+                  >
+                    <div className="h-full">{rightPanel}</div>
+                  </motion.div>
+                </>
+              )}
+              {rightPanel && !isPhone && (
                 <motion.div
                   ref={rightPanelRef}
                   initial={{ width: 0, opacity: 0 }}
@@ -474,6 +526,68 @@ export function Layout({
             </AnimatePresence>
 
       </div>
+
+      {/*
+        The library rail, rebuilt as a slide-over for phones.
+
+        Rendered at 280px rather than the rail's own mode width: the rail's `hover` mode would
+        open it to 240 and its `collapsed` mode would strip the labels, and neither is what a
+        finger on a drawer wants. Everything inside is the same component the desktop uses, so
+        the playlists, the filter, the sort menu and drag-reordering all behave identically.
+      */}
+      <AnimatePresence>
+        {isPhone && isLibraryOpen && !hideSidebar && (
+          <>
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.16 }}
+              className="fixed inset-0 z-40 bg-black/60"
+              onClick={onCloseLibrary}
+              aria-hidden="true"
+            />
+            <motion.div
+              initial={{ x: "-100%" }}
+              animate={{ x: 0 }}
+              exit={{ x: "-100%" }}
+              transition={{ type: "spring", stiffness: 420, damping: 40 }}
+              className="fixed inset-y-0 left-0 z-40 flex w-[min(19rem,88vw)] flex-col bg-background shadow-2xl"
+              style={{ paddingTop: "env(safe-area-inset-top, 0px)" }}
+              role="dialog"
+              aria-modal="true"
+              aria-label="Library"
+            >
+              <div className="flex h-12 shrink-0 items-center justify-between pl-4 pr-2">
+                <span className="text-sm font-semibold text-foreground">Library</span>
+                <button
+                  type="button"
+                  onClick={onCloseLibrary}
+                  aria-label="Close library"
+                  className="grid size-9 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-card hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <CloseIcon size={18} aria-hidden="true" />
+                </button>
+              </div>
+              <div className="flex min-h-0 flex-1 flex-col">
+                <Sidebar
+                  width={280}
+                  widthOverride={280}
+                  onWidthChange={() => {}}
+                  onNavigateAlbum={(album) => {
+                    onCloseLibrary?.();
+                    onNavigateAlbum(album);
+                  }}
+                  onNavigatePlaylist={(playlist) => {
+                    onCloseLibrary?.();
+                    onNavigatePlaylist(playlist);
+                  }}
+                />
+              </div>
+            </motion.div>
+          </>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

@@ -46,7 +46,7 @@ import workletSource from "./dsp/wsolaWorklet.js?raw";
 import { detectKey } from "./dsp/keydetect";
 import { detectTempo } from "./dsp/tempo";
 import { emit } from "./event";
-import { SERVER_ACCESS_KEY } from "./serverOrigin";
+import { serverKey } from "./serverOrigin";
 import { framesPerChunk as framesPerChunkFor, measureWarmth } from "./waveform";
 import type { RustAudioSource } from "../datasource/types";
 
@@ -552,12 +552,11 @@ async function fetchBytes(url: string): Promise<ArrayBuffer> {
    * no key to give.
    */
   const isServerRequest = url.startsWith("http://") || url.startsWith("https://");
+  const key = isServerRequest ? serverKey() : "";
   const response = await fetch(url, {
     // A server on the internet asks for a key. A server on this machine does not, and
     // ignores the header if it is sent.
-    ...(SERVER_ACCESS_KEY && isServerRequest
-      ? { headers: { "x-zuno-key": SERVER_ACCESS_KEY } }
-      : {}),
+    ...(key ? { headers: { "x-zuno-key": key } } : {}),
   });
   if (!response.ok) {
     throw new Error(`The audio download failed (HTTP ${response.status}).`);

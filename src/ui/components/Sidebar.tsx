@@ -124,6 +124,13 @@ interface SidebarProps {
   onWidthChange: (width: number) => void;
   onNavigateAlbum: (album: Album) => void;
   onNavigatePlaylist: (playlist: Playlist) => void;
+  /**
+   * Pins the rail to a width instead of deriving it from the sidebar mode.
+   *
+   * The phone drawer is the only caller: it needs a readable 280px rail whatever the saved
+   * mode says, and it must not report that width back up as the window's rail width.
+   */
+  widthOverride?: number;
 }
 
 /**
@@ -486,6 +493,7 @@ export function Sidebar({
   onWidthChange,
   onNavigateAlbum,
   onNavigatePlaylist,
+  widthOverride,
 }: SidebarProps) {
   const libraryState = useLibrarySelector(
     (state) => ({ status: state.status, library: state.library }),
@@ -559,11 +567,12 @@ export function Sidebar({
    * because these controls only render when expanded, collapsing unmounts the thing being used.
    */
   const isExpansionHeld = isSidebarHovered || isCreatePanelOpen || isSortMenuOpen;
-  const effectiveWidth = resolveSidebarWidth(sidebarMode, isExpansionHeld);
+  const effectiveWidth = widthOverride ?? resolveSidebarWidth(sidebarMode, isExpansionHeld);
 
   useEffect(() => {
+    if (widthOverride !== undefined) return;
     if (width !== effectiveWidth) onWidthChange(effectiveWidth);
-  }, [effectiveWidth, onWidthChange, width]);
+  }, [effectiveWidth, onWidthChange, width, widthOverride]);
 
   const isCollapsed = effectiveWidth <= COLLAPSED_WIDTH;
   const shouldHideText = effectiveWidth <= TEXT_HIDE_THRESHOLD;
