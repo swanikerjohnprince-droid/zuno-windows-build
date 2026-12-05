@@ -664,7 +664,7 @@ summary {
   }
 }
 
-@media (max-width: 767px) {
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
   :root {
     /*
      * The window furniture is a desktop idea. There is no window to round off on a phone, and

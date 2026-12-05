@@ -1,6 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
+import { IS_WEB_BUILD } from "@/internal/buildTarget";
 
 /**
  * A `matchMedia` query as React state.
@@ -49,8 +50,15 @@ export function useMediaQuery(query: string): boolean {
  * and starts being a page: the library rail no longer fits beside the content, the title bar
  * runs out of room for its toolbar, and the player bar's three-column grid has nowhere to
  * put the transport. Every one of those is decided from this single answer.
+ *
+ * Height counts too, but only in the browser. A phone held sideways is 844 wide — wider than
+ * the breakpoint — and would otherwise get the desktop arrangement in a 390px-tall window.
+ * A desktop build is left out on purpose: someone shrinking a Tauri window to half a screen
+ * would lose their sidebar, and that is not a phone.
  */
-export const PHONE_QUERY = "(max-width: 767px)";
+export const PHONE_QUERY = IS_WEB_BUILD
+  ? "(max-width: 767px), (max-height: 500px) and (pointer: coarse)"
+  : "(max-width: 767px)";
 
 export function useIsPhone(): boolean {
   return useMediaQuery(PHONE_QUERY);

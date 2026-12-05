@@ -200,7 +200,8 @@ async function main() {
       clipped: [...document.querySelectorAll("button")].filter((node) => {
         const rect = node.getBoundingClientRect();
         return rect.width > 0 && (rect.right > window.innerWidth + 1 || rect.left < -1);
-      }).length,
+      }).map((node) => (node.getAttribute("aria-label") ?? node.textContent ?? "").trim().slice(0, 24)
+        + " @" + Math.round(node.getBoundingClientRect().left) + "-" + Math.round(node.getBoundingClientRect().right)),
     })`);
     console.log("dj overflow:", djOverflow);
 
@@ -211,6 +212,22 @@ async function main() {
     await settle(client);
     await wait(800);
     await shoot(client, "tablet-home");
+
+    // A phone held sideways: wider than the breakpoint, and too short to be a desktop.
+    await phone(client, 844, 390, 3);
+    await client.evaluate(`window.location.href = ${JSON.stringify(BASE)}`);
+    await wait(6000);
+    await settle(client);
+    await wait(800);
+    await shoot(client, "phone-landscape");
+    const landscape = await client.evaluate(`JSON.stringify({
+      sidebarVisible: Boolean(document.querySelector('button[aria-label="Open library"]')),
+      contentWidth: Math.round(
+        document.querySelector("[data-page-scroll-root]")?.getBoundingClientRect().width ?? -1,
+      ),
+      horizontal: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    })`);
+    console.log("landscape:", landscape);
   } finally {
     await close();
     server.kill("SIGTERM");
