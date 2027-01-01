@@ -37,8 +37,8 @@ tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 tauri-plugin-dialog = "2"
 md5 = "0.8.0"
-lofty = "0.25.3"
-notify = "8.2.0"
+lofty = "0.26.0"
+notify = "9.0.1"
 futures-util = "0.3.33"
 # Already in the tree via tauri; declared directly for `sleep` in the range-retry backoff
 # and the semaphore that serialises playback fills.
@@ -64,7 +64,7 @@ objc2 = "0.6.4"
 objc2-foundation = { version = "0.3.2", features = ["NSData", "NSDictionary", "NSGeometry", "NSObject", "NSString", "NSValue", "objc2-core-foundation"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows = { version = "0.62.2", features = [
+windows = { version = "0.101.0", features = [
   "Foundation",
   "Media",
   "Media_Playback",
